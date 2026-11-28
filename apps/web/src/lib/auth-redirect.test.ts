@@ -5,8 +5,12 @@ test("auth returns to local rooms or Premium, never an external origin or auth l
   for (const target of [
     null,
     "https://evil.example",
+    "https://partyroom.invalid//evil.example",
     "//evil.example",
+    "///evil.example",
+    "/.//evil.example",
     "/\\evil.example",
+    "/\\/evil.example",
     "/login",
     "/sign-up",
     "http://[invalid",
