@@ -95,24 +95,29 @@ export async function checkPaymentReadiness(
       const price = await stripe.prices.retrieve(settings.STRIPE_PREMIUM_PRICE_ID, {
         expand: ["product"],
       });
-      const valid =
-        price.active &&
-        price.livemode === live &&
-        price.currency === "usd" &&
-        price.unit_amount === 499 &&
-        price.recurring?.interval === "month" &&
-        price.recurring.interval_count === 1;
-      add(
-        "Premium price",
-        valid ? "VERIFIED" : "FAILED",
-        valid
-          ? "Active USD 4.99 monthly price matches UI and mode."
-          : "Use an active USD 499-cent monthly recurring price in the requested mode.",
-      );
       const product =
         typeof price.product === "object" && price.product && !price.product.deleted
           ? price.product
           : null;
+      const valid =
+        price.active &&
+        Boolean(product?.active) &&
+        price.livemode === live &&
+        price.currency === "usd" &&
+        price.unit_amount === 499 &&
+        price.billing_scheme !== "tiered" &&
+        price.transform_quantity == null &&
+        price.custom_unit_amount == null &&
+        price.recurring?.interval === "month" &&
+        price.recurring.interval_count === 1 &&
+        price.recurring.usage_type === "licensed";
+      add(
+        "Premium price",
+        valid ? "VERIFIED" : "FAILED",
+        valid
+          ? "Active USD 4.99 monthly licensed fixed price on an active product matches UI and mode."
+          : "Use an active USD 499-cent untransformed monthly licensed recurring price on an active product in the requested mode.",
+      );
       const taxCode = product?.tax_code;
       const hasTaxCode = typeof taxCode === "string" ? taxCode.length > 0 : Boolean(taxCode?.id);
       const explicitTaxBehavior =
@@ -162,24 +167,28 @@ export async function checkPaymentReadiness(
     }
     if (origin) {
       try {
-        // shortcut: inspect the first 100 destinations; paginate when an account exceeds this.
-        const endpoints = await stripe.webhookEndpoints.list({ limit: 100 });
-        const endpoint = endpoints.data.find(
-          (endpoint) =>
-            endpoint.url === new URL("/stripe/webhook", origin).href &&
-            endpoint.status === "enabled" &&
-            endpoint.livemode === live,
-        );
-        const events = endpoint?.enabled_events ?? [];
-        const valid =
-          endpoint &&
-          (events.includes("*") || billingEvents.every((event) => events.includes(event)));
+        let endpoint: Stripe.WebhookEndpoint | undefined;
+        for await (const candidate of stripe.webhookEndpoints.list({ limit: 100 })) {
+          const events = candidate.enabled_events ?? [];
+          const hasAllEvents =
+            events.includes("*") || billingEvents.every((event) => events.includes(event));
+          if (
+            candidate.url === new URL("/stripe/webhook", origin).href &&
+            candidate.status === "enabled" &&
+            candidate.livemode === live &&
+            hasAllEvents
+          ) {
+            endpoint = candidate;
+            break;
+          }
+        }
+        const valid = Boolean(endpoint);
         add(
           "Stripe webhook destination",
           valid ? "VERIFIED" : "FAILED",
           valid
             ? "Enabled destination matches origin, mode and required events; delivery unverified."
-            : "Configure an enabled /stripe/webhook destination with all required events (first 100 endpoints checked).",
+            : "Configure an enabled /stripe/webhook destination with all required events.",
         );
         add(
           "Webhook API version",
@@ -202,31 +211,77 @@ export async function checkPaymentReadiness(
       const address =
         settings.RESEND_FROM_EMAIL.match(/<([^>]+)>/)?.[1] ?? settings.RESEND_FROM_EMAIL;
       const domain = address.trim().split("@")[1]?.toLowerCase();
-      const response = await fetcher("https://api.resend.com/domains", {
-        headers: { Authorization: `Bearer ${settings.RESEND_API_KEY}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (response.status === 403 || response.status === 401)
+      let after: string | undefined;
+      let verified = false;
+      let restricted = false;
+      let authFailed = false;
+      while (true) {
+        const url = new URL("https://api.resend.com/domains");
+        url.searchParams.set("limit", "100");
+        if (after) url.searchParams.set("after", after);
+        const response = await fetcher(url.href, {
+          headers: { Authorization: `Bearer ${settings.RESEND_API_KEY}` },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (response.status === 403 || response.status === 401) {
+          const body = (await response.json().catch(() => null)) as { name?: unknown } | null;
+          const errorName = typeof body?.name === "string" ? body.name : null;
+          if (
+            (response.status === 401 && errorName === "restricted_api_key") ||
+            (response.status === 403 && errorName === "invalid_permission")
+          ) {
+            restricted = true;
+          } else {
+            authFailed = true;
+          }
+          break;
+        }
+        if (!response.ok) throw new Error();
+        const result = (await response.json()) as {
+          data?: Array<{
+            id?: string;
+            name: string;
+            status: string;
+            capabilities?: { sending?: string; receiving?: string };
+          }>;
+          has_more?: boolean;
+        };
+        const page = result.data ?? [];
+        if (
+          domain &&
+          page.some(
+            (item) =>
+              item.name.toLowerCase() === domain &&
+              item.status === "verified" &&
+              item.capabilities?.sending === "enabled",
+          )
+        ) {
+          verified = true;
+          break;
+        }
+        const nextAfter = page[page.length - 1]?.id;
+        if (!result.has_more || !nextAfter || nextAfter === after) break;
+        after = nextAfter;
+      }
+      if (restricted) {
         add(
           "Email sender domain",
           "UNVERIFIED",
           "Sending-only keys may not list domains; verify the sender domain in Resend Dashboard.",
         );
-      else {
-        if (!response.ok) throw new Error();
-        // shortcut: inspect the first domain page; paginate when the sender moves beyond it.
-        const result = (await response.json()) as { data: Array<{ name: string; status: string }> };
-        const verified =
-          domain &&
-          result.data.some(
-            (item) => item.name.toLowerCase() === domain && item.status === "verified",
-          );
+      } else if (authFailed) {
+        add(
+          "Email sender domain",
+          "FAILED",
+          "Resend rejected the API key; confirm it is active and not suspended or invalid.",
+        );
+      } else {
         add(
           "Email sender domain",
           verified ? "VERIFIED" : "FAILED",
           verified
             ? "Sender domain is verified; inbox delivery unverified."
-            : "Verify the configured sender domain in Resend; inspect additional domain pages if needed.",
+            : "Verify the configured sender domain in Resend.",
         );
       }
     } catch {
@@ -250,7 +305,7 @@ export async function checkPaymentReadiness(
   add(
     "Renewal retries",
     "UNVERIFIED",
-    "Confirm Dashboard retries preserve seven-day grace and test failure, expiry and recovery using a sandbox test clock.",
+    "Confirm Dashboard retries keep failed renewals past_due for seven days before marking them unpaid or canceled, and test failure, expiry, and recovery using a sandbox test clock.",
   );
   add(
     "Verification/reset delivery",
