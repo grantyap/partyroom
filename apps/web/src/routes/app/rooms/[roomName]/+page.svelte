@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { refreshAll } from "$app/navigation";
 	import { authClient } from "#lib/auth-client.js";
+	import { isPremiumRequiredError } from "#lib/billing-errors.js";
 	import { capabilities, hasCapability } from "#lib/capabilities.js";
 	import { toChatOverlayMessages } from "#lib/chat-overlay-messages.js";
 	import ErrorState from "#lib/components/error-state.svelte";
@@ -48,9 +49,17 @@
 	const room = useQuery(
 		api.rooms.getRoomByName,
 		() => (auth.isAuthenticated ? { name: params.roomName } : "skip"),
-		() => ({ initialData: data.room ?? undefined }),
+		() => ({
+			initialData: data.room
+				? ({ status: "ok", room: data.room } as const)
+				: data.premiumRequired
+					? ({ status: "premium_required" } as const)
+					: undefined,
+		}),
 	);
-	const roomData = $derived(room.data ?? data.room);
+	const roomData = $derived(
+		room.data ? (room.data.status === "ok" ? room.data.room : null) : data.room,
+	);
 	const roomId = $derived(roomData?._id ?? null);
 	const playback = useQuery(api.playback.get, () =>
 		roomId ? { roomId } : "skip",
@@ -76,12 +85,17 @@
 		hasCapability(data.user, capabilities.rooms.list),
 	);
 	const isGuest = $derived(data.user?.isAnonymous === true);
-	const premiumRequired = $derived(room.error?.message.includes("Premium subscription required") || playback.error?.message.includes("Premium subscription required") || (!room.data && data.premiumRequired));
+	const premiumRequired = $derived(
+		room.data?.status === "premium_required" ||
+			isPremiumRequiredError(playback.error) ||
+			(!room.data && data.premiumRequired),
+	);
 	const roomError = $derived.by(() => {
+		if (room.data?.status === "not_found") {
+			return "This room does not exist or is no longer available.";
+		}
 		if (!room.error) return null;
-		return room.error.message.toLowerCase().includes("room not found")
-			? "This room does not exist or is no longer available."
-			: "Unable to load this room.";
+		return "Unable to load this room.";
 	});
 
 	$effect(() => {

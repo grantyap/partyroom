@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isPremiumRequiredError } from "#lib/billing-errors.js";
 	import { SearchParams } from "#lib/hooks/search-params.svelte.js";
 	import CrownIcon from "@lucide/svelte/icons/crown";
 	import { goto } from "$app/navigation";
@@ -30,7 +31,7 @@
 			const room = await createRoom({});
 			await goto(`/app/rooms/${room.name}`);
 		} catch (cause) {
-			if (cause instanceof Error && cause.message.includes("Premium subscription required")) {
+			if (isPremiumRequiredError(cause)) {
 				await query.update({ billing: "" });
 			} else {
 				createError = "We couldn’t create your room. Please try again.";

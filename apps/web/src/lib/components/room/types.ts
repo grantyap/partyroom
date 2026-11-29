@@ -5,7 +5,10 @@ export type ChatMessage = FunctionReturnType<(typeof api.chat)["getMessages"]>[n
 
 export type Playback = NonNullable<FunctionReturnType<(typeof api.playback)["get"]>>;
 
-export type Room = FunctionReturnType<(typeof api.rooms)["getRoomByName"]>;
+export type Room = Extract<
+  FunctionReturnType<(typeof api.rooms)["getRoomByName"]>,
+  { status: "ok" }
+>["room"];
 
 export type RoomMemberPermissions = Room["memberPermissions"];
 
