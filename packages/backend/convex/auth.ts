@@ -36,9 +36,9 @@ export const createAuth = (convexCtx: GenericCtx<DataModel>) => {
     },
     emailVerification: {
       // Existing users request a link with authClient.sendVerificationEmail({ email,
-      // callbackURL: "/app" }); after verification, call billingStripe:linkImportedCustomer.
-      // Keep sign-in available while the sender is being configured. Premium
-      // claims still require a verified email in billingAccess.ts.
+      // callbackURL: "/app" }). Keep sign-in available while the sender is being
+      // configured. Complimentary early-access grants still require a verified email
+      // in billingAccess.ts.
       sendOnSignUp: Boolean(
         env.RESEND_API_KEY && env.RESEND_FROM_EMAIL && env.RESEND_TEST_MODE === "false",
       ),

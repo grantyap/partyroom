@@ -425,15 +425,30 @@ describe("room playback aggregate", () => {
       stripeCustomerId: "cus_owner",
       metadata: { userId: "owner" },
     });
+    const periodEnd = Date.now() / 1000 + 86400;
     await t.mutation(components.stripe.private.handleSubscriptionUpdated, {
       stripeSubscriptionId: "sub_owner",
       stripeCustomerId: "cus_owner",
       status: "active",
-      currentPeriodEnd: Date.now() / 1000 + 86400,
+      currentPeriodEnd: periodEnd,
       cancelAtPeriodEnd: false,
       priceId: "price_premium",
       metadata: { userId: "owner" },
     });
+    await t.run((ctx) =>
+      ctx.db.insert("billingSubscriptionGuards", {
+        stripeSubscriptionId: "sub_owner",
+        revision: 1,
+        terminal: false,
+        stripeCustomerId: "cus_owner",
+        status: "active",
+        priceId: "price_premium",
+        currentPeriodEnd: periodEnd,
+        cancelAtPeriodEnd: false,
+        quantity: 1,
+        metadata: { userId: "owner" },
+      }),
+    );
     const { roomId, playbackId } = await seedRoom(t);
     const media = await createRoomMedia(t, roomId, "ready");
     const currentKey = await enqueue(t, roomId, media);

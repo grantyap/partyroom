@@ -22,13 +22,10 @@
 	const billing = useQuery(api.billing.status, () => auth.isAuthenticated ? {} : "skip");
 	const checkout = useAction(api.billing.checkout);
 	const portal = useAction(api.billing.portal);
-	const linkImportedCustomer = useAction(api.billingStripe.linkImportedCustomer);
 	let busy = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let notice = $state<string | null>(null);
-	let claimAttemptedFor = $state<string | null>(null);
 	let sentTo = $state<string | null>(null);
-	let claimFailed = $state(false);
 	let confirmationDelayed = $state(false);
 	const status = $derived(billing.data);
 	const subscription = $derived(status?.subscription);
@@ -46,30 +43,6 @@
 		const timer = setTimeout(() => confirmationDelayed = true, 60_000);
 		return () => clearTimeout(timer);
 	});
-
-	// Claim only an authenticated, verified association returned by the backend.
-	// The Stripe metadata write is retryable; never infer a grant from a redirect.
-	$effect(() => {
-		if (status?.needsClaim && user.data?.emailVerified && !busy && claimAttemptedFor !== user.data._id) {
-			claimAttemptedFor = user.data._id;
-			void claim();
-		}
-	});
-
-	async function claim() {
-		if (busy) return;
-		busy = "claim";
-		error = null;
-		claimFailed = false;
-		try {
-			await linkImportedCustomer({});
-		} catch {
-			claimFailed = true;
-			error = "We couldn’t link your account. Try again before starting a paid subscription.";
-		} finally {
-			busy = null;
-		}
-	}
 
 	async function openBilling(kind: "checkout" | "portal") {
 		if (busy) return;
@@ -146,7 +119,7 @@
 					</div>
 				</div>
 			</div>
-			<p class="mt-3 border-t border-border/60 pt-3 text-xs leading-relaxed text-muted-foreground">On the early-access list? Use the email you signed up with to claim free Premium when your invitation arrives.</p>
+			<p class="mt-3 border-t border-border/60 pt-3 text-xs leading-relaxed text-muted-foreground">On the early-access list? Verify the email you signed up with to unlock free Premium.</p>
 		</div>
 	{:else if settingsPage}
 		<div class="flex flex-wrap items-center gap-3"><p class="break-all text-sm text-muted-foreground">{user.data?.email}</p><span class="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary"><CheckIcon class="size-3.5" aria-hidden="true" />Verified</span></div>
@@ -156,13 +129,11 @@
 {#snippet billingActions()}
 	{#if status}
 			<div class={settingsPage ? "flex flex-wrap gap-2" : "flex flex-col gap-2"}>
-				{#if status.needsClaim || claimFailed}
-					<Button disabled={Boolean(busy)} onclick={claim}>{busy === "claim" ? "Linking Premium…" : "Link Premium account"}</Button>
-				{:else if !status.premium && !subscription && query.current.billing !== "success"}
+				{#if !status.premium && !subscription && query.current.billing !== "success"}
 					<Button href={!user.data?.emailVerified ? settingsPage ? "#email" : "/app/settings#email" : undefined} disabled={Boolean(busy)} onclick={user.data?.emailVerified ? () => openBilling("checkout") : undefined} class={settingsPage ? "" : "w-full"} size={settingsPage ? "default" : "lg"}>{!user.data?.emailVerified ? "Verify email to continue" : busy === "checkout" ? "Opening Checkout…" : "Get Premium"}<ArrowRightIcon class="size-4" aria-hidden="true" /></Button>
 				{/if}
 				{#if status.hasBillingAccount}
-					<Button variant="outline" disabled={Boolean(busy) || status.needsClaim || claimFailed} onclick={() => openBilling("portal")}>{busy === "portal" ? "Opening billing…" : "Manage billing"}</Button>
+					<Button variant="outline" disabled={Boolean(busy)} onclick={() => openBilling("portal")}>{busy === "portal" ? "Opening billing…" : "Manage billing"}</Button>
 				{/if}
 				{#if query.current.billing === "success" && !status.premium}
 					<Button onclick={() => query.update({ billing: "" }, { pushHistory: false })} variant="ghost">Return to Premium</Button>
@@ -211,15 +182,30 @@
 {#snippet billingDetails()}
 	{#if status}
 			<div aria-live="polite" class="space-y-2 text-sm">
-				{#if paymentFailed}
+				{#if status.complimentary && paymentFailed}
+					<p class="font-medium">Your early-access account has free Premium.</p>
+					<p>
+						Free early-access hosting remains active on this account, but a separate paid subscription has a failed payment ({subscription?.status === "unpaid"
+							? "retries have ended"
+							: "Stripe is retrying payment"}).
+						Update your payment details or cancel it under Manage billing.
+					</p>
+				{:else if paymentFailed}
 					<p class="font-medium">Your payment didn’t go through.</p>
-					<p>{status.premium ? `You can keep hosting until ${accessDate}.` : "Hosting is paused."} Update your payment details under Manage billing.</p>
+					<p>{status.premium ? "You can keep hosting while Stripe retries your payment." : "Hosting is paused."} Update your payment details under Manage billing.</p>
 				{:else if status.premium}
-					<p class="font-medium">{subscription?.complimentary ? "Your early-access account has free Premium." : "You have Premium."}</p>
-					{#if subscription?.cancelAtPeriodEnd}
+					<p class="font-medium">{status.complimentary ? "Your early-access account has free Premium." : "You have Premium."}</p>
+					{#if status.complimentary && subscription}
+						<p>
+							Free early-access hosting is active on this account, and you also have a paid subscription{subscription.cancelAtPeriodEnd
+								? " set to end after the current billing period"
+								: " that will keep renewing"}.
+							Manage or cancel it under Manage billing.
+						</p>
+					{:else if status.complimentary}
+						<p>Free early-access hosting is active on this account. You won’t be charged.</p>
+					{:else if subscription?.cancelAtPeriodEnd}
 						<p>Your subscription will end on {accessDate}. You can keep hosting until then.</p>
-					{:else if subscription?.complimentary}
-						<p>It renews automatically. You won’t be charged.</p>
 					{:else}
 						<p>You can host until {accessDate}. Update your payment details or cancel below.</p>
 					{/if}

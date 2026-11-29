@@ -210,14 +210,29 @@ async function fallbackPipeline(routingVersion: 1 | 2 = 2) {
     stripeCustomerId: "cus_owner",
     metadata: { userId: "owner" },
   });
+  const periodEnd = Date.now() / 1000 + 86400;
   await t.mutation(components.stripe.private.handleSubscriptionUpdated, {
     stripeSubscriptionId: "sub_owner",
     stripeCustomerId: "cus_owner",
     status: "active",
-    currentPeriodEnd: Date.now() / 1000 + 86400,
+    currentPeriodEnd: periodEnd,
     cancelAtPeriodEnd: false,
     priceId: "price_premium",
   });
+  await t.run((ctx) =>
+    ctx.db.insert("billingSubscriptionGuards", {
+      stripeSubscriptionId: "sub_owner",
+      revision: 1,
+      terminal: false,
+      stripeCustomerId: "cus_owner",
+      status: "active",
+      priceId: "price_premium",
+      currentPeriodEnd: periodEnd,
+      cancelAtPeriodEnd: false,
+      quantity: 1,
+      metadata: {},
+    }),
+  );
   const roomId = await t.run(async (ctx) => {
     await ctx.db.insert("migrationRuns", {
       migrationId: "workflow-state-redesign-v1",

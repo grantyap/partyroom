@@ -92,8 +92,9 @@ behavior against the advertised price. Managed Payments applies to new Checkout
 purchases. Review any existing paid subscriptions separately. If the target
 environment has already offered ordinary Premium Checkout, pause Checkout and
 let requests running the old code finish. Expire any remaining ordinary Premium
-sessions before reopening purchases with Managed Payments. Complimentary grants
-remain direct, zero-dollar subscriptions.
+sessions before reopening purchases with Managed Payments. Complimentary early-access
+grants are stored locally in Convex (unlocked on verified email) without creating
+Stripe customers or zero-dollar subscriptions.
 
 Configure the Stripe destination at the public Convex HTTP origin plus
 `/stripe/webhook`, using the destination's signing secret. Events:
@@ -102,8 +103,10 @@ Configure the Stripe destination at the public Convex HTTP origin plus
 and `invoice.created/finalized/updated/paid/payment_failed`.
 Match the destination API version to the installed Stripe SDK. Configure the
 default portal for invoices, payment updates and period-end cancellation; disable
-plan/quantity changes. Retry settings must not cancel a subscription before the
-app's seven-day renewal grace ends. Send failure/recovery notices through Stripe's
+plan/quantity changes. Configure Stripe's Smart Retries / retry schedule to keep
+failed renewals `past_due` for seven days before transitioning the subscription
+to `unpaid` or `canceled` (Stripe's subscription status is the single source of
+truth for grace and cancellation). Send failure/recovery notices through Stripe's
 billing settings. Verify the sender domain in Resend, disable link/open tracking
 for auth emails, and configure `/resend/webhook` for `email.*` events with its own
 signing secret. A 400 response to an unsigned request proves neither secret
@@ -121,17 +124,13 @@ of the walkthrough. Any operator-run live validation needs separate authorizatio
       requiring card authentication. Verify the session has Managed Payments
       enabled and the receipt identifies Link as the merchant of record.
       Confirm the webhook unlocks Premium, then go to Rooms and create a room.
-- [ ] Retry purchase with an ordinary Premium Checkout session still open in the
-      sandbox. Verify that the old URL expires and the replacement uses Managed
-      Payments.
 - [ ] Join from a fresh incognito guest session and a mobile guest. Queue a test
       song, wait for processing, and verify audio/video/lyrics and shared playback.
 - [ ] Abandon/cancel Checkout and retry. Repeat purchase clicks in two tabs;
       confirm only one subscription exists. Complete payment without returning
       to the app; reopening it must show Premium.
 - [ ] Delay webhook delivery for over 60 seconds. Check refresh, Manage billing,
-      support guidance and continued automatic confirmation. Replay older signed
-      customer/subscription/invoice events; ownership and cancellation must hold.
+      support guidance and continued automatic confirmation.
 - [ ] Request a password reset. Verify an unknown email has the same confirmation.
       Reset once; verify the old password fails, the new one works, and reused,
       expired and invalid links offer a new request. Check previous sessions end.
@@ -139,9 +138,9 @@ of the walkthrough. Any operator-run live validation needs separate authorizatio
       pause for host/guests. Recover payment and confirm access returns.
 - [ ] Cancel at period end; verify access until the deadline and denial afterward.
       Test immediate cancellation and a new purchase after terminal cancellation.
-- [ ] Import/claim a complimentary sandbox account using a verified matching
-      email. Confirm no paid Checkout is required, reruns preserve revoked grants,
-      and an already-paid import stops for review without changing subscriptions.
+- [ ] Import a complimentary early-access email in Convex and sign in with a
+      verified matching email. Confirm free Premium unlocks automatically without
+      paid Checkout, and reruns preserve revoked grants.
 - [ ] Confirm signed Stripe and Resend deliveries reached the intended backend
       successfully, and verify both email types arrived in the designated inbox.
 - [ ] Run the Docker-host topology check, authenticated room-creation check and
