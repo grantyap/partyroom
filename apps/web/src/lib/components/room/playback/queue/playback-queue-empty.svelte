@@ -32,7 +32,7 @@ state. It renders nothing while the queue contains a song.
 	const playbackContext = usePlayback();
 </script>
 
-{#if (playbackContext.playback?.queue.length ?? 0) === 0}
+{#if playbackContext.playback && playbackContext.playback.queue.length === 0}
 	{#if children}
 		{@render children()}
 	{:else}

@@ -37,25 +37,27 @@ const processingQueueItemResult = v.object({
   ...queueItemResultBase,
   kind: v.literal("processing"),
   availability: v.literal("processing"),
-  finalUrl: v.null(),
 });
 const failedQueueItemResult = v.object({
   ...queueItemResultBase,
   kind: v.literal("failed"),
   availability: v.literal("failed"),
   message: v.string(),
-  finalUrl: v.null(),
 });
-const readyQueueItemResult = v.object({
+const readyQueueItemFields = {
   ...queueItemResultBase,
   kind: v.literal("ready"),
   availability: v.literal("ready"),
   asset: v.id("mediaAssets"),
   title: v.string(),
   durationSeconds: v.union(v.number(), v.null()),
+  transposeSemitones: v.number(),
+};
+const readyQueueItemResult = v.object(readyQueueItemFields);
+const currentQueueItemResult = v.object({
+  ...readyQueueItemFields,
   finalUrl: v.union(v.string(), v.null()),
   instrumentalUrl: v.union(v.string(), v.null()),
-  transposeSemitones: v.number(),
 });
 const playbackResult = v.object({
   playback: v.object({
@@ -74,7 +76,7 @@ const playbackResult = v.object({
       v.literal("occupiedPaused"),
     ),
   }),
-  current: v.union(readyQueueItemResult, v.null()),
+  current: v.union(currentQueueItemResult, v.null()),
   queue: v.array(v.union(processingQueueItemResult, failedQueueItemResult, readyQueueItemResult)),
   permissions: v.object({
     controlPlayback: v.boolean(),
@@ -191,7 +193,7 @@ function promoteReadyFromOccupiedQueue(
     presenceCheckAt: state.presenceCheckAt,
     current,
     anchorPositionMs: 0,
-    anchorUpdatedAt: now,
+    anchorUpdatedAt: now + DEFAULT_PLAY_START_DELAY_MS,
     queue: [...queue.slice(0, index), ...queue.slice(index + 1)],
   };
 }
@@ -238,11 +240,21 @@ async function scheduleIfNewCurrent(
   previous: PlaybackState,
   next: PlaybackState,
   revision: number,
+  now: number,
 ) {
   const before = currentItem(previous);
   const after = currentItem(next);
+  const timing = activeTiming(next);
   if (after && after.key !== before?.key && isPlaying(next)) {
-    await scheduleAutomaticAdvance(ctx, after, roomId, revision, 0);
+    const startDelayMs = timing ? Math.max(0, timing.anchorUpdatedAt - now) : 0;
+    await scheduleAutomaticAdvance(
+      ctx,
+      after,
+      roomId,
+      revision,
+      timing?.anchorPositionMs ?? 0,
+      startDelayMs,
+    );
   }
 }
 
@@ -271,8 +283,7 @@ async function addedByUsersForClient(ctx: QueryCtx, items: QueueItem[]) {
   );
 }
 
-async function readyQueueItemForClient(ctx: QueryCtx, item: ReadyItem, addedBy: AddedBy) {
-  const asset = await ctx.db.get("mediaAssets", item.asset);
+function readyQueueItemForClient(item: ReadyItem, addedBy: AddedBy) {
   return {
     _id: item.key,
     roomMedia: item.roomMedia,
@@ -283,15 +294,22 @@ async function readyQueueItemForClient(ctx: QueryCtx, item: ReadyItem, addedBy: 
     asset: item.asset,
     title: item.title,
     durationSeconds: item.durationSeconds,
-    finalUrl: await artifactUrl(ctx, item.finalArtifactId),
-    instrumentalUrl: asset?.instrumentalArtifactId
-      ? await artifactUrl(ctx, asset.instrumentalArtifactId)
-      : null,
     transposeSemitones: item.transposeSemitones ?? 0,
   };
 }
 
-async function queueItemForClient(ctx: QueryCtx, item: QueueItem, addedBy: AddedBy) {
+async function currentQueueItemForClient(ctx: QueryCtx, item: ReadyItem, addedBy: AddedBy) {
+  const asset = await ctx.db.get("mediaAssets", item.asset);
+  return {
+    ...readyQueueItemForClient(item, addedBy),
+    finalUrl: await artifactUrl(ctx, item.finalArtifactId),
+    instrumentalUrl: asset?.instrumentalArtifactId
+      ? await artifactUrl(ctx, asset.instrumentalArtifactId)
+      : null,
+  };
+}
+
+function queueItemForClient(item: QueueItem, addedBy: AddedBy) {
   const base = {
     _id: item.key,
     roomMedia: item.roomMedia,
@@ -299,7 +317,7 @@ async function queueItemForClient(ctx: QueryCtx, item: QueueItem, addedBy: Added
     createdAt: item.createdAt,
   };
   if (item.kind === "processing") {
-    return { ...base, kind: item.kind, availability: item.kind, finalUrl: null };
+    return { ...base, kind: item.kind, availability: item.kind };
   }
   if (item.kind === "failed") {
     return {
@@ -307,10 +325,9 @@ async function queueItemForClient(ctx: QueryCtx, item: QueueItem, addedBy: Added
       kind: item.kind,
       availability: item.kind,
       message: item.message,
-      finalUrl: null,
     };
   }
-  return await readyQueueItemForClient(ctx, item, addedBy);
+  return readyQueueItemForClient(item, addedBy);
 }
 
 export const get = query({
@@ -323,10 +340,8 @@ export const get = query({
     const timing = activeTiming(playback.state);
     const items = [...queueItems(playback.state), ...(current ? [current] : [])];
     const addedByUsers = await addedByUsersForClient(ctx, items);
-    const queue = await Promise.all(
-      queueItems(playback.state).map((item) =>
-        queueItemForClient(ctx, item, addedByUsers.get(item.addedBy)!),
-      ),
+    const queue = queueItems(playback.state).map((item) =>
+      queueItemForClient(item, addedByUsers.get(item.addedBy)!),
     );
     return {
       playback: {
@@ -341,7 +356,7 @@ export const get = query({
         stateKind: playback.state.kind,
       },
       current: current
-        ? await readyQueueItemForClient(ctx, current, addedByUsers.get(current.addedBy)!)
+        ? await currentQueueItemForClient(ctx, current, addedByUsers.get(current.addedBy)!)
         : null,
       queue,
       permissions: {
@@ -371,7 +386,8 @@ export async function enqueueRoomMedia(
   const playback = await playbackForRoom(ctx, args.roomId);
   if (queueItems(playback.state).length >= MAX_QUEUE_ITEMS) throw new Error("The queue is full");
   const item = await initialQueueItem(ctx, roomMedia, args.addedBy);
-  const state = appendQueueItem(playback.state, item, Date.now());
+  const now = Date.now();
+  const state = appendQueueItem(playback.state, item, now);
   const revision =
     playback.revision + (currentItem(state)?.key !== currentItem(playback.state)?.key ? 1 : 0);
   await ctx.db.patch("roomPlayback", playback._id, {
@@ -379,7 +395,7 @@ export async function enqueueRoomMedia(
     revision,
     queueRevision: playback.queueRevision + 1,
   });
-  await scheduleIfNewCurrent(ctx, args.roomId, playback.state, state, revision);
+  await scheduleIfNewCurrent(ctx, args.roomId, playback.state, state, revision, now);
   return item.key;
 }
 
@@ -536,6 +552,7 @@ export async function advanceRoomPlayback(
   )
     return;
   const queue = queueItems(playback.state);
+  const now = Date.now();
   let state: PlaybackState;
   if (playback.state.kind === "empty") {
     state = { ...playback.state, transport: { kind: "idle" } };
@@ -556,7 +573,7 @@ export async function advanceRoomPlayback(
         presenceCheckAt: playback.state.presenceCheckAt,
         current: next,
         anchorPositionMs: 0,
-        anchorUpdatedAt: Date.now(),
+        anchorUpdatedAt: now + DEFAULT_PLAY_START_DELAY_MS,
         queue: [...queue.slice(0, nextIndex), ...queue.slice(nextIndex + 1)],
       };
     }
@@ -567,8 +584,7 @@ export async function advanceRoomPlayback(
     revision,
     queueRevision: playback.queueRevision + 1,
   });
-  const next = currentItem(state);
-  if (next && isPlaying(state)) await scheduleAutomaticAdvance(ctx, next, args.roomId, revision, 0);
+  await scheduleIfNewCurrent(ctx, args.roomId, playback.state, state, revision, now);
 }
 
 export const advance = mutation({
@@ -611,34 +627,37 @@ export const remove = mutation({
   },
 });
 
+export function moveQueueItem<T extends { key: string }>(
+  queue: readonly T[],
+  queueItemKey: string,
+  beforeItemKey: string | null,
+): T[] | null {
+  const moving = queue.find((item) => item.key === queueItemKey);
+  if (!moving) return null;
+  const remaining = queue.filter((item) => item.key !== queueItemKey);
+  const targetIndex =
+    beforeItemKey === null
+      ? remaining.length
+      : remaining.findIndex((item) => item.key === beforeItemKey);
+  if (targetIndex < 0) return null;
+  const reordered = [...remaining.slice(0, targetIndex), moving, ...remaining.slice(targetIndex)];
+  if (reordered.every((item, index) => item.key === queue[index]!.key)) return null;
+  return reordered;
+}
+
 export const reorder = mutation({
   args: {
     roomId: v.id("rooms"),
     queueItemKey: v.string(),
-    afterItemKey: v.union(v.string(), v.null()),
     beforeItemKey: v.union(v.string(), v.null()),
+    afterItemKey: v.optional(v.union(v.string(), v.null())),
   },
   returns: v.null(),
-  handler: async (ctx, { roomId, queueItemKey, afterItemKey, beforeItemKey }) => {
+  handler: async (ctx, { roomId, queueItemKey, beforeItemKey }) => {
     await requireRoomAction(ctx, roomId, capabilities.rooms.reorderQueue);
     const playback = await playbackForRoom(ctx, roomId);
-    const queue = queueItems(playback.state);
-    const moving = queue.find((item) => item.key === queueItemKey);
-    if (!moving) throw new Error("Queue item not found");
-    const remaining = queue.filter((item) => item.key !== queueItemKey);
-    const afterIndex =
-      afterItemKey === null ? -1 : remaining.findIndex((item) => item.key === afterItemKey);
-    const beforeIndex =
-      beforeItemKey === null
-        ? remaining.length
-        : remaining.findIndex((item) => item.key === beforeItemKey);
-    if (
-      (afterItemKey !== null && afterIndex < 0) ||
-      (beforeItemKey !== null && beforeIndex < 0) ||
-      beforeIndex !== afterIndex + 1
-    )
-      throw new Error("Queue changed while reordering; try again");
-    const reordered = [...remaining.slice(0, beforeIndex), moving, ...remaining.slice(beforeIndex)];
+    const reordered = moveQueueItem(queueItems(playback.state), queueItemKey, beforeItemKey);
+    if (!reordered) return null;
     const state = { ...playback.state, queue: reordered } as PlaybackState;
     await ctx.db.patch("roomPlayback", playback._id, {
       state,
@@ -693,7 +712,8 @@ async function schedulePresenceCheck(ctx: MutationCtx, playback: Doc<"roomPlayba
 export async function markRoomOccupied(ctx: MutationCtx, roomId: Id<"rooms">) {
   const playback = await playbackForRoom(ctx, roomId);
   if (playback.state.kind !== "empty") return;
-  const checkAt = Date.now() + PRESENCE_CHECK_INTERVAL_MS;
+  const now = Date.now();
+  const checkAt = now + PRESENCE_CHECK_INTERVAL_MS;
   const generation = playback.state.occupancyGeneration + 1;
   const { transport, queue } = playback.state;
   let state: PlaybackState;
@@ -725,7 +745,7 @@ export async function markRoomOccupied(ctx: MutationCtx, roomId: Id<"rooms">) {
       presenceCheckAt: checkAt,
       queue: [],
     } as Extract<PlaybackState, { kind: "occupiedWaiting" }>;
-    state = promoteReadyFromOccupiedQueue(waiting, queue, Date.now());
+    state = promoteReadyFromOccupiedQueue(waiting, queue, now);
   }
   const revision =
     playback.revision + (currentItem(state)?.key !== currentItem(playback.state)?.key ? 1 : 0);
@@ -734,7 +754,7 @@ export async function markRoomOccupied(ctx: MutationCtx, roomId: Id<"rooms">) {
     roomId,
     checkAt,
   });
-  await scheduleIfNewCurrent(ctx, roomId, playback.state, state, revision);
+  await scheduleIfNewCurrent(ctx, roomId, playback.state, state, revision, now);
 }
 
 async function markRoomEmpty(ctx: MutationCtx, playback: Doc<"roomPlayback">) {
@@ -912,6 +932,7 @@ export const onRoomMediaReady = internalMutation({
     if (!matching) return null;
     const replacement = await readyItemForRoomMedia(ctx, roomMediaId, matching);
     if (!replacement) return null;
+    const now = Date.now();
     const state = replaceQueuedMedia(
       playback.state,
       roomMediaId,
@@ -921,7 +942,7 @@ export const onRoomMediaReady = internalMutation({
         addedBy: item.addedBy,
         createdAt: item.createdAt,
       }),
-      Date.now(),
+      now,
     );
     const revision =
       playback.revision + (currentItem(state)?.key !== currentItem(playback.state)?.key ? 1 : 0);
@@ -930,7 +951,7 @@ export const onRoomMediaReady = internalMutation({
       revision,
       queueRevision: playback.queueRevision + 1,
     });
-    await scheduleIfNewCurrent(ctx, roomMedia.room, playback.state, state, revision);
+    await scheduleIfNewCurrent(ctx, roomMedia.room, playback.state, state, revision, now);
     return null;
   },
 });
@@ -949,6 +970,7 @@ export const onRoomMediaFailed = internalMutation({
     const matching = queueItems(playback.state).find((item) => item.roomMedia === roomMediaId);
     if (!matching) return null;
     const replacement = await readyItemForRoomMedia(ctx, roomMediaId, matching);
+    const now = Date.now();
     const state = replaceQueuedMedia(
       playback.state,
       roomMediaId,
@@ -968,7 +990,7 @@ export const onRoomMediaFailed = internalMutation({
               kind: "failed",
               message,
             },
-      Date.now(),
+      now,
     );
     const revision =
       playback.revision + (currentItem(state)?.key !== currentItem(playback.state)?.key ? 1 : 0);
@@ -977,7 +999,7 @@ export const onRoomMediaFailed = internalMutation({
       revision,
       queueRevision: playback.queueRevision + 1,
     });
-    await scheduleIfNewCurrent(ctx, roomMedia.room, playback.state, state, revision);
+    await scheduleIfNewCurrent(ctx, roomMedia.room, playback.state, state, revision, now);
     return null;
   },
 });

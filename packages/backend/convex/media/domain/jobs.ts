@@ -198,6 +198,30 @@ export async function requeueRoomMedia(
     updatedAt: now,
   });
   await ctx.db.patch("roomMedia", association._id, { job: jobId });
+  const playback = await ctx.db
+    .query("roomPlayback")
+    .withIndex("by_room", (q) => q.eq("room", roomId))
+    .unique();
+  if (
+    playback &&
+    playback.state.queue.some((item) => item.roomMedia === roomMediaId && item.kind === "failed")
+  ) {
+    const queue = playback.state.queue.map((item) =>
+      item.roomMedia === roomMediaId && item.kind === "failed"
+        ? {
+            key: item.key,
+            roomMedia: item.roomMedia,
+            addedBy: item.addedBy,
+            createdAt: item.createdAt,
+            kind: "processing" as const,
+          }
+        : item,
+    );
+    await ctx.db.patch("roomPlayback", playback._id, {
+      state: { ...playback.state, queue } as Doc<"roomPlayback">["state"],
+      queueRevision: playback.queueRevision + 1,
+    });
+  }
   await deleteUnreferencedFailedRevision(ctx, job);
   return jobId;
 }
@@ -462,7 +486,14 @@ export async function recordStageResultForJob(
     const previous = asset[key as keyof typeof asset];
     if (previous && previous !== value) throw new Error("Run output is already recorded");
   }
-  await ctx.db.patch(asset._id, { ...patch, updatedAt: Date.now() });
+  const durationPatch =
+    result.kind === "mux" &&
+    result.duration !== undefined &&
+    Number.isFinite(result.duration) &&
+    result.duration > 0
+      ? { duration: result.duration }
+      : {};
+  await ctx.db.patch(asset._id, { ...patch, ...durationPatch, updatedAt: Date.now() });
 }
 
 async function markJobReady(ctx: MutationCtx, jobId: Id<"mediaJobs">, assetId: Id<"mediaAssets">) {

@@ -124,11 +124,13 @@ describe("buffered stem playback", () => {
     }
     originals.clear();
   });
-  function create(element: Media, timing = new Timing()) {
+  function create(element: Media, timing = new Timing(), initialSemitones = 0) {
     output = MediaAudioOutput.create(
       element as unknown as HTMLMediaElement,
       timing as unknown as OnlineTimingObject,
       "https://party.test/instrumental.flac",
+      undefined,
+      initialSemitones,
     );
     return output!;
   }
@@ -280,5 +282,57 @@ describe("buffered stem playback", () => {
     const source = context.sources.at(-1)!;
     timing.change(179.99, 1);
     expect(source.stopped).toBe(true);
+  });
+  test("keeps native audio audible while suspended and mutes once active", async () => {
+    class SuspendedContext extends Context {
+      override state = "suspended";
+      override async resume() {
+        // Stay suspended on automatic constructor resume until explicitly unlocked.
+      }
+    }
+    Object.defineProperty(globalThis, "AudioContext", {
+      value: SuspendedContext,
+      configurable: true,
+    });
+    const element = new Media();
+    const timing = new Timing();
+    create(element, timing, 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const context = Context.instances[0];
+    expect(output!.ready).toBe(true);
+    expect(output!.active).toBe(false);
+    expect(element.muted).toBe(false);
+    expect(context.sources).toHaveLength(0);
+
+    context.state = "running";
+    context.dispatchEvent(new Event("statechange"));
+    expect(output!.active).toBe(true);
+    expect(element.muted).toBe(true);
+    expect(Processor.instances.at(-1)!.pitchSemitones.value).toBe(1);
+    expect(context.sources).toHaveLength(1);
+  });
+  test("supports lazy nonzero lifecycle (0 -> +1 -> +2 -> 0) and preserves local mute on return to zero", async () => {
+    const element = new Media();
+    const timing = new Timing();
+    // 0 -> +1: lazy creation with initialSemitones = 1
+    create(element, timing, 1);
+    expect(element.muted).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(output!.active).toBe(true);
+    expect(element.muted).toBe(true);
+    expect(Processor.instances.at(-1)!.pitchSemitones.value).toBe(1);
+
+    // +1 -> +2: reuses the same AudioContext and decoded buffer
+    output!.setSemitones(2);
+    expect(Context.instances).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(Processor.instances.at(-1)!.pitchSemitones.value).toBe(2);
+
+    // Local mute toggled while transposed is preserved when returning to 0 (dispose)
+    output!.toggleMuted();
+    expect(Context.instances[0].gains[0].gain.value).toBe(0);
+    output!.dispose();
+    output = undefined;
+    expect(element.muted).toBe(true);
   });
 });

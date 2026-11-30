@@ -965,4 +965,28 @@ describe("media jobs", () => {
     });
     expect(cached).toMatchObject({ mode: "cached", assetId: claim.assetId });
   });
+
+  test("records exact mux duration onto mediaAssets while keeping duration optional", async () => {
+    const t = mediaTest();
+    const roomId = await seedRoom(t);
+    const { jobId } = await createJob(t, roomId, "mux-duration");
+    const workflowId = "workflow" as WorkflowId;
+    const { assetId } = await t.mutation(internal.media.jobs.claimAsset, {
+      workflowId,
+      jobId,
+      extractor: "youtube",
+      sourceId: "mux-duration",
+      duration: 180,
+    });
+    const { artifactId: finalVideo } = await completedArtifacts(t, workflowId, ["artifactId"]);
+    await t.mutation(internal.media.jobs.recordStageResult, {
+      workflowId,
+      jobId,
+      result: { kind: "mux", artifactId: finalVideo!, duration: 182.4 },
+    });
+    expect(await t.run((ctx) => ctx.db.get("mediaAssets", assetId))).toMatchObject({
+      finalArtifactId: finalVideo,
+      duration: 182.4,
+    });
+  });
 });

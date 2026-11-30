@@ -93,7 +93,11 @@ export const stageResult = v.union(
     instrumentalArtifactId: v.string(),
     vocalsArtifactId: v.string(),
   }),
-  v.object({ kind: v.literal("mux"), artifactId: v.string() }),
+  v.object({
+    kind: v.literal("mux"),
+    artifactId: v.string(),
+    duration: v.optional(v.number()),
+  }),
 );
 export const lrclibResult = v.union(
   v.object({ state: v.literal("processing") }),

@@ -23,6 +23,7 @@ class PlaybackContext {
 
   constructor(private readonly props: PlaybackContextProps) {
     this.#lyrics = new KaraokeLyricsState({
+      getSongKey: () => this.currentMedia?._id,
       getLyrics: () => this.currentMedia?.lyrics ?? [],
       getSelectedLyricsId: () => this.currentMedia?.selectedLyricsId,
       getLyricsOffsetMs: () => this.currentMedia?.lyricsOffsetMs,
