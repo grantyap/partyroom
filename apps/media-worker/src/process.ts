@@ -504,8 +504,9 @@ async function processMux(
     downloadFile(request.input.videoUrl, video),
     downloadFile(request.input.instrumentalUrl, instrumental),
   ]);
-  const duration = await probeDuration(video, reporter);
-  await runFfmpeg(muxFfmpegCommand(video, instrumental, output), duration, reporter, "muxing");
+  const inputDuration = await probeDuration(video, reporter);
+  await runFfmpeg(muxFfmpegCommand(video, instrumental, output), inputDuration, reporter, "muxing");
+  const duration = await probeDuration(output, reporter);
   await reportFinalUpload(reporter, "Uploading final media");
   return {
     artifactId: await uploadOutput(reporter, "artifactId", output),

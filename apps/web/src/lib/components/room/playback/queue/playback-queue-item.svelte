@@ -45,7 +45,7 @@ replace that content while keeping the sortable item shell.
 		AvatarImage,
 	} from "#lib/components/ui/avatar/index.js";
 	import { Button } from "#lib/components/ui/button/index.js";
-	import { Trash2 } from "@lucide/svelte";
+	import { RotateCcw, Trash2 } from "@lucide/svelte";
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
 	import { useMutation } from "convex-svelte";
 	import type { Snippet } from "svelte";
@@ -57,15 +57,21 @@ replace that content while keeping the sortable item shell.
 	let {
 		item,
 		index,
+		onError,
 		children,
 	}: {
 		item: QueueItemData;
 		index: number;
+		onError?: (message: string | null) => void;
 		children?: Snippet<[QueueItemRenderProps]>;
 	} = $props();
 
 	const playbackContext = usePlayback();
 	const removeItem = useMutation(api.playback.remove);
+	const reprocessItem = useMutation(api.media.jobs.reprocess);
+	let removing = $state(false);
+	let retrying = $state(false);
+	let actionError = $state<string | null>(null);
 
 	const media = $derived(playbackContext.mediaById.get(item.roomMedia));
 	const title = $derived(
@@ -82,12 +88,104 @@ replace that content while keeping the sortable item shell.
 	const canRemove = $derived(
 		playbackContext.playback?.permissions.removeFromQueue ?? false,
 	);
+	const canRetry = $derived(
+		item.kind === "failed" &&
+			(playbackContext.playback?.permissions.addToQueue ?? false),
+	);
 
-	function remove() {
-		void removeItem({
-			roomId: playbackContext.roomId,
-			queueItemKey: item._id,
-		});
+	async function remove() {
+		if (removing) return;
+		removing = true;
+		actionError = null;
+		onError?.(null);
+		try {
+			await removeItem(
+				{
+					roomId: playbackContext.roomId,
+					queueItemKey: item._id,
+				},
+				{
+					optimisticUpdate: (store, args) => {
+						const current = store.getQuery(api.playback.get, {
+							roomId: args.roomId,
+						});
+						if (!current) return;
+						store.setQuery(
+							api.playback.get,
+							{ roomId: args.roomId },
+							{
+								...current,
+								playback: {
+									...current.playback,
+									queueRevision: current.playback.queueRevision + 1,
+								},
+								queue: current.queue.filter(
+									(entry) => entry._id !== args.queueItemKey,
+								),
+							},
+						);
+					},
+				},
+			);
+		} catch (cause) {
+			const message =
+				cause instanceof Error ? cause.message : "Unable to remove song";
+			if (onError) onError(message);
+			else actionError = message;
+		} finally {
+			removing = false;
+		}
+	}
+
+	async function retry() {
+		if (retrying) return;
+		retrying = true;
+		actionError = null;
+		try {
+			await reprocessItem(
+				{
+					roomId: playbackContext.roomId,
+					roomMediaId: item.roomMedia,
+				},
+				{
+					optimisticUpdate: (store, args) => {
+						const current = store.getQuery(api.playback.get, {
+							roomId: args.roomId,
+						});
+						if (!current) return;
+						store.setQuery(
+							api.playback.get,
+							{ roomId: args.roomId },
+							{
+								...current,
+								playback: {
+									...current.playback,
+									queueRevision: current.playback.queueRevision + 1,
+								},
+								queue: current.queue.map((entry) =>
+									entry.roomMedia === args.roomMediaId &&
+									entry.kind === "failed"
+										? {
+												_id: entry._id,
+												roomMedia: entry.roomMedia,
+												addedBy: entry.addedBy,
+												createdAt: entry.createdAt,
+												kind: "processing" as const,
+												availability: "processing" as const,
+											}
+										: entry,
+								),
+							},
+						);
+					},
+				},
+			);
+		} catch (cause) {
+			actionError =
+				cause instanceof Error ? cause.message : "Unable to retry song";
+		} finally {
+			retrying = false;
+		}
 	}
 
 	const renderProps: QueueItemRenderProps = $derived({
@@ -96,7 +194,7 @@ replace that content while keeping the sortable item shell.
 		title,
 		duration,
 		canRemove,
-		remove,
+		remove: () => void remove(),
 	});
 </script>
 
@@ -124,6 +222,16 @@ replace that content while keeping the sortable item shell.
 					<span class="shrink-0" class:text-destructive={item.availability === "failed"}>· {item.availability === "processing" ? "Processing…" : "Unavailable"}</span>
 				{/if}
 			</div>
+			{#if item.kind === "failed" && item.message}
+				<p class="truncate text-xs text-destructive" title={item.message}>
+					{item.message}
+				</p>
+			{/if}
+			{#if actionError}
+				<p class="truncate text-xs text-destructive" role="alert" title={actionError}>
+					{actionError}
+				</p>
+			{/if}
 		</div>
 		{#if item.availability === "processing" && media}
 			<MediaProgressPopover
@@ -131,13 +239,27 @@ replace that content while keeping the sortable item shell.
 				steps={media.steps}
 			/>
 		{/if}
+		{#if canRetry}
+			<Button
+				variant="ghost"
+				size="icon"
+				class="size-10 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+				aria-label={`Retry ${title}`}
+				title="Retry processing"
+				disabled={retrying || removing}
+				onclick={() => void retry()}
+			>
+				<RotateCcw class={retrying ? "animate-spin" : ""} />
+			</Button>
+		{/if}
 		{#if canRemove}
 			<Button
 				variant="ghost"
 				size="icon"
 				class="size-10 shrink-0 rounded-lg text-muted-foreground hover:text-destructive"
 				aria-label={`Remove ${title} from queue`}
-				onclick={remove}
+				disabled={removing || retrying}
+				onclick={() => void remove()}
 			>
 				<Trash2 />
 			</Button>

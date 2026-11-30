@@ -20,6 +20,7 @@ export type CurrentMedia = {
   finalUrl?: string | null;
   instrumentalUrl?: string | null;
   lyrics: RoomMediaItem["lyrics"];
+  enrichmentState?: RoomMediaItem["enrichmentState"];
   selectedLyricsId?: string;
   lyricsOffsetMs: number;
 };

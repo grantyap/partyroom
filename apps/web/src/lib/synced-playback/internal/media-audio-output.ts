@@ -38,10 +38,17 @@ export class MediaAudioOutput {
     timing: OnlineTimingObject,
     instrumentalUrl: string,
     alignmentToleranceSeconds = 0.025,
+    initialSemitones = 0,
   ) {
     if (this.unavailableReason) return;
     try {
-      return new MediaAudioOutput(element, timing, instrumentalUrl, alignmentToleranceSeconds);
+      return new MediaAudioOutput(
+        element,
+        timing,
+        instrumentalUrl,
+        alignmentToleranceSeconds,
+        initialSemitones,
+      );
     } catch (cause) {
       console.warn("Stem playback unavailable", cause);
       return;
@@ -53,7 +60,11 @@ export class MediaAudioOutput {
     timing: OnlineTimingObject,
     instrumentalUrl: string,
     readonly alignmentToleranceSeconds: number,
+    initialSemitones = 0,
   ) {
+    if (!Number.isInteger(initialSemitones) || initialSemitones < -6 || initialSemitones > 6)
+      throw new Error("Transposition must be a whole number from -6 to 6 semitones");
+    this.#semitones = initialSemitones;
     this.#muted = element.muted;
     this.#context = new AudioContext({ latencyHint: "interactive" });
     this.#master = this.#context.createGain();
@@ -127,7 +138,6 @@ export class MediaAudioOutput {
       if (this.#disposed) return;
       this.#buffer = buffer;
       this.#nodeType = nodeType;
-      this.element.muted = true;
       this.#refresh();
     } catch (cause) {
       if (!this.#disposed) this.#fail(cause);
@@ -135,9 +145,9 @@ export class MediaAudioOutput {
   }
 
   readonly #volume = () => {
-    if (!this.ready) this.#muted = this.element.muted;
+    if (!this.active) this.#muted = this.element.muted;
     this.#master.gain.value = this.#muted ? 0 : this.element.volume;
-    if (this.ready && !this.element.muted) this.element.muted = true;
+    if (this.active && !this.element.muted) this.element.muted = true;
   };
 
   readonly #refresh = () => {
@@ -152,7 +162,14 @@ export class MediaAudioOutput {
         this.#timing.refresh();
       }
       const vector = this.#timing.query();
-      if (!this.active || vector.velocity === 0) {
+      if (!this.active) {
+        this.#stop();
+        if (this.element.muted !== this.#muted) this.element.muted = this.#muted;
+        return;
+      }
+      if (!this.element.muted) this.element.muted = true;
+      this.#master.gain.value = this.#muted ? 0 : this.element.volume;
+      if (vector.velocity === 0) {
         this.#stop();
         return;
       }

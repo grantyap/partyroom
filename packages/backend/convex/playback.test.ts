@@ -9,6 +9,7 @@ import {
   advanceRoomPlayback,
   enqueueRoomMedia,
   markRoomOccupied,
+  moveQueueItem,
   updateRoomTiming,
   transposeRoomPlayback,
 } from "./playback";
@@ -447,5 +448,151 @@ describe("room playback aggregate", () => {
     expect(await t.run((ctx) => ctx.db.get(playbackId))).toMatchObject({
       state: { current: { transposeSemitones: 2 } },
     });
+  });
+
+  test("promoting and advancing derive finishIfCurrent deadline from the lead-in anchor", async () => {
+    vi.useFakeTimers();
+    const start = new Date("2026-01-01T00:00:00.000Z").getTime();
+    vi.setSystemTime(start);
+    const t = convexTest(schema, modules);
+    const { roomId, playbackId } = await seedRoom(t);
+    const first = await createRoomMedia(t, roomId, "ready");
+    const second = await createRoomMedia(t, roomId, "ready");
+    const keyA = await enqueue(t, roomId, first);
+    const keyB = await enqueue(t, roomId, second);
+
+    const afterFirst = await t.run((ctx) => ctx.db.get("roomPlayback", playbackId));
+    expect(afterFirst?.state).toMatchObject({
+      kind: "occupiedPlaying",
+      current: { key: keyA },
+      anchorPositionMs: 0,
+      anchorUpdatedAt: start + 1_000,
+    });
+    const firstScheduled = await t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect()).find(
+        (job) => job.name === "playback:finishIfCurrent" && job.args[0].currentKey === keyA,
+      ),
+    );
+    expect(firstScheduled?.scheduledTime).toBe(start + 1_000 + 180_000);
+
+    vi.setSystemTime(start + 5_000);
+    await t.run((ctx) => advanceRoomPlayback(ctx, { roomId, currentKey: keyA }));
+    const afterSecond = await t.run((ctx) => ctx.db.get("roomPlayback", playbackId));
+    expect(afterSecond?.state).toMatchObject({
+      kind: "occupiedPlaying",
+      current: { key: keyB },
+      anchorPositionMs: 0,
+      anchorUpdatedAt: start + 6_000,
+    });
+    const secondScheduled = await t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect()).find(
+        (job) => job.name === "playback:finishIfCurrent" && job.args[0].currentKey === keyB,
+      ),
+    );
+    expect(secondScheduled?.scheduledTime).toBe(start + 6_000 + 180_000);
+  });
+
+  test("moveQueueItem handles move, append, no-op, and vanished anchors", () => {
+    const queue = [{ key: "a" }, { key: "b" }, { key: "c" }];
+    expect(moveQueueItem(queue, "c", "a")?.map((i) => i.key)).toEqual(["c", "a", "b"]);
+    expect(moveQueueItem(queue, "a", null)?.map((i) => i.key)).toEqual(["b", "c", "a"]);
+    expect(moveQueueItem(queue, "a", "b")).toBeNull();
+    expect(moveQueueItem(queue, "c", null)).toBeNull();
+    expect(moveQueueItem(queue, "a", "missing")).toBeNull();
+    expect(moveQueueItem(queue, "missing", "b")).toBeNull();
+  });
+
+  test("reprocessing resets matching failed queue entries to processing and bumps queueRevision only", async () => {
+    const t = convexTest(schema, modules);
+    const { roomId, playbackId } = await seedRoom(t);
+    const roomMediaId = await createRoomMedia(t, roomId, "processing");
+    const key1 = await enqueue(t, roomId, roomMediaId);
+    const key2 = await enqueue(t, roomId, roomMediaId);
+
+    const association = (await t.run((ctx) => ctx.db.get("roomMedia", roomMediaId)))!;
+    await t.run(async (ctx) => {
+      await ctx.db.patch("mediaJobs", association.job, {
+        state: "failed",
+        errorCode: "FAILED",
+        errorMessage: "boom",
+      });
+    });
+    await t.mutation(internal.playback.onRoomMediaFailed, {
+      roomMediaId,
+      jobId: association.job,
+      message: "boom",
+    });
+
+    const before = (await t.run((ctx) => ctx.db.get("roomPlayback", playbackId)))!;
+    expect(before.state.queue).toMatchObject([
+      { key: key1, kind: "failed", message: "boom" },
+      { key: key2, kind: "failed", message: "boom" },
+    ]);
+
+    await t.run((ctx) => requeueRoomMedia(ctx, { roomId, roomMediaId }));
+
+    const after = (await t.run((ctx) => ctx.db.get("roomPlayback", playbackId)))!;
+    expect(after.revision).toBe(before.revision);
+    expect(after.queueRevision).toBe(before.queueRevision + 1);
+    expect(after.state.queue).toMatchObject([
+      { key: key1, kind: "processing" },
+      { key: key2, kind: "processing" },
+    ]);
+  });
+
+  test("reprocess requires addToQueue permission and reorder accepts optional legacy afterItemKey", async () => {
+    const t = convexTest(schema, modules);
+    registerStripe(t);
+    vi.stubEnv("STRIPE_PREMIUM_PRICE_ID", "price_premium");
+    await t.mutation(components.stripe.public.createOrUpdateCustomer, {
+      stripeCustomerId: "cus_owner",
+      metadata: { userId: "owner" },
+    });
+    await t.mutation(components.stripe.private.handleSubscriptionUpdated, {
+      stripeSubscriptionId: "sub_owner",
+      stripeCustomerId: "cus_owner",
+      status: "active",
+      currentPeriodEnd: Date.now() / 1000 + 86400,
+      cancelAtPeriodEnd: false,
+      priceId: "price_premium",
+      metadata: { userId: "owner" },
+    });
+    const { roomId, playbackId } = await seedRoom(t, false);
+    await t.run(async (ctx) => {
+      await ctx.db.patch("rooms", roomId, {
+        memberPermissions: { ...defaultRoomMemberPermissions, addToQueue: false },
+      });
+    });
+    const mediaA = await createRoomMedia(t, roomId, "processing");
+    const mediaB = await createRoomMedia(t, roomId, "processing");
+    const keyA = await enqueue(t, roomId, mediaA);
+    const keyB = await enqueue(t, roomId, mediaB);
+    const user = vi.spyOn(authComponent, "getAuthUser");
+    user.mockResolvedValue({ _id: "visitor" } as never);
+
+    await expect(
+      t.mutation(api.media.jobs.reprocess, { roomId, roomMediaId: mediaA }),
+    ).rejects.toThrow("Unauthorized");
+
+    user.mockResolvedValue({ _id: "owner" } as never);
+    await t.mutation(api.playback.reorder, {
+      roomId,
+      queueItemKey: keyB,
+      beforeItemKey: keyA,
+      afterItemKey: null,
+    });
+    expect(
+      (await t.run((ctx) => ctx.db.get("roomPlayback", playbackId)))?.state.queue.map((i) => i.key),
+    ).toEqual([keyB, keyA]);
+
+    // Vanished anchor is a safe no-op.
+    const beforeNoop = (await t.run((ctx) => ctx.db.get("roomPlayback", playbackId)))!;
+    await t.mutation(api.playback.reorder, {
+      roomId,
+      queueItemKey: keyA,
+      beforeItemKey: "vanished-key",
+    });
+    const afterNoop = (await t.run((ctx) => ctx.db.get("roomPlayback", playbackId)))!;
+    expect(afterNoop.queueRevision).toBe(beforeNoop.queueRevision);
   });
 });

@@ -239,7 +239,11 @@ async function runMediaPipeline(
     const muxed = await step.steps.mux.run({ jobId });
     await step.runMutation(
       internal.media.jobs.recordStageResult,
-      { workflowId: step.workflowId, jobId, result: { kind: "mux", artifactId: muxed.artifactId } },
+      {
+        workflowId: step.workflowId,
+        jobId,
+        result: { kind: "mux", artifactId: muxed.artifactId, duration: muxed.duration },
+      },
       { name: "record-mux", inline: true },
     );
     await step.runMutation(

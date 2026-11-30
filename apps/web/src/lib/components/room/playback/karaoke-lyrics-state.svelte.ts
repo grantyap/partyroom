@@ -10,6 +10,7 @@ import {
 } from "#lib/karaoke.js";
 
 export type KaraokeLyricsStateOptions = {
+  getSongKey?: () => string | null | undefined;
   getLyrics: () => LyricsTrack[];
   getSelectedLyricsId: () => string | null | undefined;
   getLyricsOffsetMs: () => number | undefined;
@@ -29,6 +30,8 @@ function isUsableLyricsTrack(track: LyricsTrack) {
  */
 export class KaraokeLyricsState {
   #cues = $state<KaraokeCue[]>([]);
+  #loadedTiming = $state<"word" | "line">("line");
+  #loadedSongKey: string | null | undefined = undefined;
   #isLoading = $state(false);
   #error = $state<string | null>(null);
 
@@ -36,24 +39,42 @@ export class KaraokeLyricsState {
     // Query updates can replace track objects even when only the offset changed.
     // A primitive key keeps loading tied to the actual source, not object identity.
     const sourceKey = $derived.by(() => {
+      const songKey = this.options.getSongKey?.() ?? null;
       const track = this.selectedLyrics;
-      return track ? JSON.stringify([track.id, track.content, track.timing]) : null;
+      return track ? JSON.stringify([songKey, track.id, track.content, track.timing]) : `${songKey}:none`;
     });
 
     $effect(() => {
       sourceKey;
+      const songKey = untrack(() => this.options.getSongKey?.() ?? null);
       const track = untrack(() => this.selectedLyrics);
-      this.#cues = [];
-      this.#error = null;
+      const isSameSongUpgrade = untrack(
+        () =>
+          Boolean(track) &&
+          songKey !== null &&
+          songKey === this.#loadedSongKey &&
+          this.#cues.length > 0,
+      );
 
+      this.#error = null;
       if (!track) {
+        this.#cues = [];
+        this.#loadedTiming = "line";
+        this.#loadedSongKey = songKey;
         this.#isLoading = false;
         return;
+      }
+
+      if (!isSameSongUpgrade) {
+        this.#cues = [];
+        this.#loadedTiming = track.timing;
       }
 
       this.#isLoading = true;
       if (track.content.kind === "inline") {
         this.#cues = lyricsIntoCues(track.content.observations, track.timing);
+        this.#loadedTiming = track.timing;
+        this.#loadedSongKey = songKey;
         this.#isLoading = false;
         return;
       }
@@ -73,6 +94,8 @@ export class KaraokeLyricsState {
         .then((document: unknown) => {
           if (controller.signal.aborted) return;
           this.#cues = lyricsIntoCues(parseLyricObservations(document), track.timing);
+          this.#loadedTiming = track.timing;
+          this.#loadedSongKey = songKey;
         })
         .catch((cause: unknown) => {
           if (cause instanceof DOMException && cause.name === "AbortError") return;
@@ -149,6 +172,6 @@ export class KaraokeLyricsState {
   }
 
   get wordTiming() {
-    return this.selectedLyrics?.timing === "word";
+    return this.#loadedTiming === "word";
   }
 }

@@ -95,13 +95,13 @@
 			onpointerdown={scrollFollow.cancelAutoScroll}
 			onkeydown={scrollFollow.onKeydown}
 		>
-			{#if lyrics.isLoading}
+			{#if lyrics.isLoading && lyrics.cues.length === 0}
 				<div
 					class="flex h-full items-center justify-center p-6 text-sm text-muted-foreground"
 				>
 					Loading lyrics…
 				</div>
-			{:else if lyrics.error}
+			{:else if lyrics.error && lyrics.cues.length === 0}
 				<div
 					class="flex h-full items-center justify-center p-6 text-center text-sm text-destructive"
 					role="alert"
@@ -112,7 +112,10 @@
 				<div
 					class="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground"
 				>
-					No synced lyrics available.
+					{playbackContext.currentMedia?.enrichmentState === "queued" ||
+					playbackContext.currentMedia?.enrichmentState === "processing"
+						? "Generating synced lyrics…"
+						: "No synced lyrics available."}
 				</div>
 			{:else if lyrics.cues.length === 0}
 				<div

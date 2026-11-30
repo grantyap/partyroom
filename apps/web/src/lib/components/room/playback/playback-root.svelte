@@ -46,6 +46,12 @@ spacing, or other layout.
 	const serverClock = useAction(api.playback.clock);
 	const updateTiming = useMutation(api.playback.update);
 	let error = $state<string | null>(null);
+	const currentKey = $derived(playback.data?.current?._id);
+
+	$effect(() => {
+		currentKey;
+		error = null;
+	});
 
 	const timing = new OnlineTimingObject({
 		playStartDelaySeconds: 0,
@@ -58,20 +64,23 @@ spacing, or other layout.
 				: undefined,
 		readProviderClock: () => serverClock({}),
 		updateProvider: async (vector, { playStartDelaySeconds }) => {
-			const currentKey = playback.data?.current?._id;
-			if (!currentKey) throw new Error("Nothing is playing");
+			const requestKey = playback.data?.current?._id;
+			if (!requestKey) throw new Error("Nothing is playing");
 			try {
 				await updateTiming({
 					roomId,
-					currentKey,
+					currentKey: requestKey,
 					vector,
 					playStartDelaySeconds,
 				});
+				if (playback.data?.current?._id === requestKey) error = null;
 			} catch (cause) {
-				error =
-					cause instanceof Error
-						? cause.message
-						: "Unable to update playback";
+				if (playback.data?.current?._id === requestKey) {
+					error =
+						cause instanceof Error
+							? cause.message
+							: "Unable to update playback";
+				}
 				throw cause;
 			}
 		},
@@ -92,6 +101,7 @@ spacing, or other layout.
 			finalUrl: current.finalUrl,
 			instrumentalUrl: current.instrumentalUrl,
 			lyrics: detail?.lyrics ?? [],
+			enrichmentState: detail?.enrichmentState ?? null,
 			selectedLyricsId: detail?.selectedLyricsId,
 			lyricsOffsetMs: detail?.lyricsOffsetMs ?? 0,
 		};

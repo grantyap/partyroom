@@ -254,16 +254,37 @@ export class SyncedMediaPlayback {
         element.removeEventListener("loadedmetadata", this.#handleLoadedMetadata);
       };
     });
+    const needsAudioOutput = $derived((options.getTransposeSemitones?.() ?? 0) !== 0);
     $effect(() => {
       const element = options.getElement();
       const timing = options.getTimingObject();
       const audioUrl = options.getAudioUrl?.();
-      if (!element || !timing || timing.readyState !== "open" || !options.getAudioUrl) return;
-      this.#transposeReady = false;
+      const active = needsAudioOutput;
+      if (!element || !timing || timing.readyState !== "open" || !options.getAudioUrl) {
+        this.#transposeReady = false;
+        this.#appliedSemitones = 0;
+        this.#transposeError = null;
+        return;
+      }
+      if (!active) {
+        this.#appliedSemitones = 0;
+        this.#transposeReady = Boolean(audioUrl) && !MediaAudioOutput.unavailableReason;
+        this.#transposeError =
+          audioUrl && MediaAudioOutput.unavailableReason ? MediaAudioOutput.unavailableReason : null;
+        return;
+      }
+      this.#transposeReady = Boolean(audioUrl) && !MediaAudioOutput.unavailableReason;
       this.#appliedSemitones = 0;
+      const initialSemitones = untrack(() => options.getTransposeSemitones?.() ?? 0);
       const output = untrack(() =>
         audioUrl
-          ? MediaAudioOutput.create(element, timing, audioUrl, alignmentToleranceSeconds)
+          ? MediaAudioOutput.create(
+              element,
+              timing,
+              audioUrl,
+              alignmentToleranceSeconds,
+              initialSemitones,
+            )
           : undefined,
       );
       this.#audioOutput = output;
@@ -276,7 +297,8 @@ export class SyncedMediaPlayback {
       };
     });
     $effect(() => {
-      this.#audioOutput?.setSemitones(options.getTransposeSemitones?.() ?? 0);
+      const semitones = options.getTransposeSemitones?.() ?? 0;
+      if (semitones !== 0) this.#audioOutput?.setSemitones(semitones);
     });
     $effect(() => {
       this.#mediaTimelineRevision;
@@ -304,23 +326,65 @@ export class SyncedMediaPlayback {
       const element = options.getElement();
       const timing = options.getTimingObject();
       if (!element || !timing) return;
+      let cancelled = false;
+      let probing = false;
       const timer = window.setInterval(() => {
         const vector = timing.query();
+        const audioOutput = this.#audioOutput;
+        const semitones = options.getTransposeSemitones?.() ?? 0;
         this.#alignmentErrorSeconds = vector.position - element.currentTime;
-        this.#audioOutputDelaySeconds = this.#audioOutput?.delaySeconds ?? 0;
-        this.#audioCompensationActive = this.#audioOutput?.active ?? false;
-        this.#transposeReady = this.#audioOutput?.ready ?? false;
-        this.#appliedSemitones = this.#audioOutput?.ready
-          ? (options.getTransposeSemitones?.() ?? 0)
-          : 0;
-        if (this.#audioOutput?.error) this.#transposeError = this.#audioOutput.error;
-        if (this.#audioOutput?.needsUserGesture || (vector.velocity === 1 && element.paused)) {
+        this.#audioOutputDelaySeconds = audioOutput?.delaySeconds ?? 0;
+        this.#audioCompensationActive = audioOutput?.active ?? false;
+        if (audioOutput?.error) {
+          this.#transposeError = audioOutput.error;
+          this.#transposeReady = false;
+        } else if (options.getAudioUrl) {
+          this.#transposeReady =
+            Boolean(options.getAudioUrl()) && !MediaAudioOutput.unavailableReason;
+        }
+        this.#appliedSemitones = audioOutput?.active ? semitones : 0;
+        if (audioOutput?.needsUserGesture) {
           this.#needsUserGesture = true;
         } else if (vector.velocity === 0 || !element.paused) {
           this.#needsUserGesture = false;
+        } else if (
+          vector.velocity === 1 &&
+          element.paused &&
+          element.readyState >= 2 &&
+          Number.isFinite(element.duration) &&
+          vector.position < element.duration &&
+          !element.seeking &&
+          !element.ended &&
+          !probing
+        ) {
+          probing = true;
+          const probedSrc = element.currentSrc;
+          void Promise.resolve(element.play())
+            .then(
+              () => {
+                if (cancelled || element.currentSrc !== probedSrc) return;
+                this.#needsUserGesture = false;
+              },
+              (cause: unknown) => {
+                if (cancelled || element.currentSrc !== probedSrc) return;
+                if (
+                  (cause as { name?: unknown } | null)?.name === "NotAllowedError" &&
+                  timing.query().velocity === 1 &&
+                  element.paused
+                ) {
+                  this.#needsUserGesture = true;
+                }
+              },
+            )
+            .finally(() => {
+              probing = false;
+            });
         }
       }, 500);
-      return () => window.clearInterval(timer);
+      return () => {
+        cancelled = true;
+        window.clearInterval(timer);
+      };
     });
   }
 
@@ -402,7 +466,7 @@ export class SyncedMediaPlayback {
   /** Local mute targets the audio mix while the native video stays muted. */
   readonly handleMuteRequest = () => {
     const element = this.#options.getElement();
-    if (this.#audioOutput?.ready) this.#audioOutput.toggleMuted();
+    if (this.#audioOutput?.active) this.#audioOutput.toggleMuted();
     else if (element) element.muted = !element.muted;
   };
 
