@@ -102,14 +102,16 @@ Welcome to Partyroom
 sing along
 `;
 
+const idlePollIntervalMs = Number(process.env.E2E_WORKER_POLL_MS ?? 400);
+
 const workers = [
   new ActivityWorker({
     apiUrl,
     token,
     workerId: "e2e-media-worker",
     taskQueue: "media",
-    maxConcurrentActivities: 4,
-    idlePollIntervalMs: 100,
+    maxConcurrentActivities: 3,
+    idlePollIntervalMs,
     activities: [
       defineHandler(mediaActivities.resolve, async (context: ActivityContext) => {
         const url = await fetchSourceUrl(context.info.attemptToken);
@@ -172,8 +174,8 @@ const workers = [
     token,
     workerId: "e2e-stem-worker",
     taskQueue: "stems",
-    maxConcurrentActivities: 2,
-    idlePollIntervalMs: 100,
+    maxConcurrentActivities: 1,
+    idlePollIntervalMs,
     activities: [
       defineHandler(mediaActivities.separate, async (context: ActivityContext) => {
         await context.reportProgress(0.5, "Separating stems");
@@ -195,8 +197,8 @@ const workers = [
     token,
     workerId: "e2e-lyrics-worker",
     taskQueue: "lyrics",
-    maxConcurrentActivities: 2,
-    idlePollIntervalMs: 100,
+    maxConcurrentActivities: 1,
+    idlePollIntervalMs,
     activities: [
       defineHandler(mediaActivities.transcribe, async (context: ActivityContext) => {
         if (transcribeHold) await waitForRelease(transcribeHold, context.signal);
@@ -234,8 +236,8 @@ const workers = [
     token,
     workerId: "e2e-metadata-worker",
     taskQueue: "metadata",
-    maxConcurrentActivities: 4,
-    idlePollIntervalMs: 100,
+    maxConcurrentActivities: 1,
+    idlePollIntervalMs,
     activities: [
       defineHandler(mediaActivities.extractMetadata, async () => ({})),
     ],
@@ -245,8 +247,8 @@ const workers = [
     token,
     workerId: "e2e-annotations-worker",
     taskQueue: "annotations",
-    maxConcurrentActivities: 4,
-    idlePollIntervalMs: 100,
+    maxConcurrentActivities: 1,
+    idlePollIntervalMs,
     activities: [
       defineHandler(mediaActivities.analyzeMelody, async (context: ActivityContext) => {
         const artifactId = await context.uploadArtifact("artifactId", "{}", "application/json");
@@ -277,6 +279,7 @@ const server = Bun.serve({
   fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return Response.json({ ok: true });
+    if (url.pathname === "/api/search") return Response.json([]);
     if (request.method === "POST" && url.pathname === "/hold") {
       const stage = url.searchParams.get("stage");
       const name = url.searchParams.get("name");
@@ -300,6 +303,10 @@ const server = Bun.serve({
       resolveCounts.clear();
       released.clear();
       transcribeHold = null;
+      for (const waiters of holds.values()) {
+        for (const wake of waiters) wake();
+      }
+      holds.clear();
       return Response.json({ ok: true });
     }
     return new Response("Not found", { status: 404 });

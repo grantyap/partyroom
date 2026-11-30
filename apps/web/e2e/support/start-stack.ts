@@ -204,6 +204,7 @@ async function main() {
         `WORKER_CONVEX_CLOUD_ORIGIN=${convexUrl}`,
         `ACTIVITY_WORKER_TOKEN=${workerToken}`,
         `WORKER_SIGNING_SECRET=${workerSigningSecret}`,
+        `LRCLIB_ORIGIN=http://127.0.0.1:${workerControlPort}`,
       ].join("\n") + "\n",
     });
 
@@ -250,7 +251,7 @@ async function main() {
       }),
       "vite",
     );
-    await waitForHttp(webUrl, 30_000);
+    await waitForHttp(webUrl, 60_000);
     console.log(`E2E stack ready: web=${webUrl} convex=${convexUrl} worker=http://127.0.0.1:${workerControlPort}`);
   } catch (error) {
     console.error(error);
