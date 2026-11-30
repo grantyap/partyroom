@@ -4,7 +4,9 @@ import { z } from "zod";
 import { internalAction } from "../_generated/server";
 import { lyricObservation } from "./validators";
 
-const LRCLIB_ORIGIN = "https://lrclib.net";
+function lrclibOrigin() {
+  return process.env.LRCLIB_ORIGIN?.trim().replace(/\/+$/, "") || "https://lrclib.net";
+}
 const USER_AGENT = "Partyroom/1.0 (https://github.com/grantyap/partyroom)";
 const MAX_RATE_LIMIT_ATTEMPTS = 3;
 const PRODUCTION_LABEL = String.raw`(?:official\s+)?(?:m\s*\/?\s*v|music\s+video|video|audio|lyric(?:s)?\s+video|visuali[sz]er)`;
@@ -127,7 +129,7 @@ async function request(path: string, jobId: string, deadline?: number) {
   for (let attempt = 1; attempt <= MAX_RATE_LIMIT_ATTEMPTS; attempt += 1) {
     const remaining = deadline === undefined ? 60_000 : deadline - Date.now();
     if (remaining <= 0) throw new Error("LRCLIB fallback deadline exceeded");
-    const response = await fetch(`${LRCLIB_ORIGIN}${path}`, {
+    const response = await fetch(`${lrclibOrigin()}${path}`, {
       headers: {
         Accept: "application/json",
         "User-Agent": USER_AGENT,
@@ -598,7 +600,7 @@ export async function fetchLyrics(args: {
       query: candidate.query,
       trackName: candidate.trackName,
       artistName: candidate.artistName,
-      url: `${LRCLIB_ORIGIN}${path}`,
+      url: `${lrclibOrigin()}${path}`,
     });
     const response = await request(path, args.jobId, deadline);
     if (!response.ok) throw new Error(`LRCLIB search failed with HTTP ${response.status}`);

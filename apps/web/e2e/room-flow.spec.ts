@@ -2,9 +2,12 @@ import { expect, test, type Page } from "@playwright/test";
 
 const workerControlUrl = `http://127.0.0.1:${process.env.E2E_WORKER_CONTROL_PORT ?? 4199}`;
 
+let currentRunId = "run";
+
 function songUrl(id: string, params: Record<string, string | number | boolean> = {}) {
-  const url = new URL(`https://e2e.example.test/${id}`);
-  url.searchParams.set("id", id);
+  const uniqueId = `${id}-${currentRunId}`;
+  const url = new URL(`https://e2e.example.test/${uniqueId}`);
+  url.searchParams.set("id", uniqueId);
   for (const [key, value] of Object.entries(params)) {
     url.searchParams.set(key, typeof value === "boolean" ? (value ? "1" : "0") : String(value));
   }
@@ -117,7 +120,8 @@ function trackPageErrors(page: Page) {
 }
 
 test.describe("Room flow", () => {
-  test.beforeEach(async () => {
+  test.beforeEach(async ({}, testInfo) => {
+    currentRunId = `${Date.now()}-${testInfo.retry}`;
     await fetch(`${workerControlUrl}/reset`, { method: "POST" });
   });
 
@@ -180,7 +184,8 @@ test.describe("Room flow", () => {
     const errors = trackPageErrors(page);
     await signUpAndCreateRoom(page, "queue");
 
-    await queueSong(page, songUrl("slow-1", { title: "Slow Processing Song", hold: "slow-e2e" }));
+    const holdName = `slow-${currentRunId}`;
+    await queueSong(page, songUrl("slow-1", { title: "Slow Processing Song", hold: holdName }));
     await expect(page.getByText("Your music is on its way.")).toBeVisible();
     await expect(
       page.getByRole("button", { name: "View processing progress for Slow Processing Song" }),
@@ -244,7 +249,7 @@ test.describe("Room flow", () => {
       (window as unknown as Record<string, unknown>).__progressObserver = observer;
     });
 
-    await releaseWorkerHold("slow-e2e");
+    await releaseWorkerHold(holdName);
     await expect(
       page.getByRole("button", { name: "View processing progress for Slow Processing Song" }),
     ).toHaveCount(0);
@@ -347,7 +352,8 @@ test.describe("Room flow", () => {
     const errors = trackPageErrors(page);
     const roomUrl = await signUpAndCreateRoom(page, "lyrics");
 
-    await setWorkerHold("transcribe", "lyrics-e2e");
+    const lyricsHoldName = `lyrics-${currentRunId}`;
+    await setWorkerHold("transcribe", lyricsHoldName);
     await queueSong(
       page,
       songUrl("delayed-lyrics-1", {
@@ -363,7 +369,7 @@ test.describe("Room flow", () => {
     const lyricsPanel = page.getByRole("tabpanel", { name: "Lyrics" });
     await expect(lyricsPanel.getByText("Generating synced lyrics…")).toBeVisible();
 
-    await releaseWorkerHold("lyrics-e2e");
+    await releaseWorkerHold(lyricsHoldName);
     await expect(lyricsPanel.getByText("Welcome")).toBeVisible();
     await expect(lyricsPanel.getByText("Partyroom")).toBeVisible();
 
