@@ -123,19 +123,6 @@ export class Presence {
         });
       });
 
-      // Visibility.
-      const onVisibility = async () => {
-        if (document.hidden) {
-          this.#stopHeartbeat();
-          await this.#disconnect();
-        } else {
-          await this.#heartbeat();
-          this.#startHeartbeat();
-        }
-      };
-
-      document.addEventListener("visibilitychange", onVisibility);
-
       // Unload.
       const onUnload = () => {
         if (!this.#sessionToken) return;
@@ -162,8 +149,6 @@ export class Presence {
       window.addEventListener("beforeunload", onUnload);
 
       return () => {
-        document.removeEventListener("visibilitychange", onVisibility);
-
         window.removeEventListener("beforeunload", onUnload);
 
         this.#stopHeartbeat();

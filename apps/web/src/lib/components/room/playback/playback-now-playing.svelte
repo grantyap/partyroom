@@ -37,7 +37,9 @@ Use `<Playback.NowPlaying />` for the default label and song title. Add a
 
 	const renderProps: NowPlayingRenderProps = $derived.by(() => ({
 		title: playbackContext.currentMedia?.title,
-		hasQueuedMedia: Boolean(playbackContext.playback?.queue.length),
+		hasQueuedMedia:
+			playbackContext.playback?.queue.some((item) => item.kind !== "failed") ??
+			false,
 	}));
 </script>
 

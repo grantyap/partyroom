@@ -78,6 +78,7 @@
 	const localLyricsState = sharedLyricsState
 		? undefined
 		: new KaraokeLyricsState({
+				getSongKey: () => settingsKey ?? src,
 				getLyrics: () => lyrics,
 				getSelectedLyricsId: () => sharedSelectedLyricsId,
 				getLyricsOffsetMs: () => sharedLyricsOffsetMs,

@@ -50,11 +50,13 @@ layout. It handles playback, the empty state, skipping, and TV mode. Add an
 	const transpose = useMutation(api.playback.transpose);
 	const setLyrics = useMutation(api.playback.setLyrics);
 	let transposePending = $state(false);
+	let advancing = $state(false);
 	let transposeError = $state<string | null>(null);
 	const currentKey = $derived(playbackContext.playback?.current?._id);
 	$effect(() => {
 		currentKey;
 		transposeError = null;
+		advancing = false;
 	});
 
 	async function setTransposition(semitones: number) {
@@ -74,11 +76,16 @@ layout. It handles playback, the empty state, skipping, and TV mode. Add an
 
 	async function advancePlayback() {
 		const playback = playbackContext.playback;
-		if (!playback?.permissions.controlPlayback || !playback.current) return;
-		await advance({
-			roomId: playbackContext.roomId,
-			currentKey: playback.current._id,
-		});
+		if (!playback?.permissions.controlPlayback || !playback.current || advancing) return;
+		advancing = true;
+		try {
+			await advance({
+				roomId: playbackContext.roomId,
+				currentKey: playback.current._id,
+			});
+		} finally {
+			advancing = false;
+		}
 	}
 
 	async function changeLyrics(lyricsId: string, offsetMs: number) {
@@ -134,8 +141,12 @@ layout. It handles playback, the empty state, skipping, and TV mode. Add an
 			onEnded={() => void advancePlayback()}
 			onSkip={() => void advancePlayback()}
 		/>
+	{:else if !playbackContext.playback}
+		<div class="aspect-video w-full bg-black" aria-busy="true"></div>
 	{:else}
-		{@const hasQueuedMedia = Boolean(playbackContext.playback?.queue.length)}
+		{@const hasQueuedMedia = playbackContext.playback.queue.some(
+			(item) => item.kind !== "failed",
+		)}
 		{#if empty}
 			{@render empty({ hasQueuedMedia })}
 		{:else}
