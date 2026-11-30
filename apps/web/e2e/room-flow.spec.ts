@@ -1,0 +1,395 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const workerControlUrl = `http://127.0.0.1:${process.env.E2E_WORKER_CONTROL_PORT ?? 4199}`;
+
+function songUrl(id: string, params: Record<string, string | number | boolean> = {}) {
+  const url = new URL(`https://e2e.example.test/${id}`);
+  url.searchParams.set("id", id);
+  for (const [key, value] of Object.entries(params)) {
+    url.searchParams.set(key, typeof value === "boolean" ? (value ? "1" : "0") : String(value));
+  }
+  return url.toString();
+}
+
+async function setWorkerHold(stage: string, name: string) {
+  const response = await fetch(
+    `${workerControlUrl}/hold?stage=${encodeURIComponent(stage)}&name=${encodeURIComponent(name)}`,
+    { method: "POST" },
+  );
+  expect(response.ok).toBe(true);
+}
+
+async function releaseWorkerHold(name: string) {
+  const response = await fetch(`${workerControlUrl}/release?name=${encodeURIComponent(name)}`, {
+    method: "POST",
+  });
+  expect(response.ok).toBe(true);
+}
+
+async function signUpAndCreateRoom(page: Page, suffix: string) {
+  const password = "partyroom-test-password-123";
+  await page.goto("/sign-up", { waitUntil: "networkidle" });
+  await page.getByLabel("Full Name", { exact: true }).fill(`Test Host ${suffix}`);
+  await page.getByLabel("Email", { exact: true }).fill(`host-${suffix}-${Date.now()}@partyroom.test`);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByLabel("Confirm Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: /create account/i }).click();
+  await expect(page).toHaveURL(/\/app$/);
+
+  await page.getByRole("button", { name: /create room/i }).click();
+  await expect(page).toHaveURL(/\/app\/rooms\/[^/]+$/);
+  await expect(page.getByText("Ready songs first")).toBeVisible();
+  return page.url();
+}
+
+async function pausePlayback(page: Page) {
+  await expect
+    .poll(async () => page.evaluate(() => document.querySelector("video")?.paused ?? null))
+    .toBe(false);
+  await page.locator("media-player").hover();
+  await page.locator("media-play-button").click();
+  await expect
+    .poll(async () => page.evaluate(() => document.querySelector("video")?.paused ?? null))
+    .toBe(true);
+}
+
+async function resumePlayback(page: Page) {
+  await page.locator("media-player").hover();
+  await page.locator("media-play-button").click();
+  await expect
+    .poll(async () => page.evaluate(() => document.querySelector("video")?.paused ?? null))
+    .toBe(false);
+}
+
+async function queueSong(page: Page, url: string) {
+  const input = page.getByLabel("Video URL");
+  await input.fill(url);
+  await page.getByRole("button", { name: "Add song" }).click();
+  await expect(input).toHaveValue("");
+}
+
+async function closePopover(page: Page) {
+  const popover = page.locator("[data-popover-content]");
+  if (await popover.count()) {
+    await page.keyboard.press("Escape");
+    await expect(popover).toHaveCount(0);
+  }
+}
+
+async function selectSongKey(page: Page, label: string) {
+  const popover = page.locator("[data-popover-content]");
+  if (!(await popover.isVisible())) {
+    await page.locator("media-player").hover();
+    await page.getByRole("button", { name: "Player settings" }).click();
+    await expect(popover).toBeVisible();
+  }
+  const songKeyButton = popover.getByRole("button", { name: /Song key/ });
+  if (await songKeyButton.isVisible()) {
+    await songKeyButton.click();
+  }
+  await popover.getByText(label, { exact: true }).click();
+}
+
+async function dragQueueItem(page: Page, sourceLabel: string, targetLabel: string) {
+  const source = page.getByRole("button", { name: sourceLabel });
+  const target = page.getByRole("button", { name: targetLabel });
+  const sourceBox = await source.boundingBox();
+  const targetBox = await target.boundingBox();
+  if (!sourceBox || !targetBox) throw new Error("Missing bounding box for drag handles");
+
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    targetBox.x + targetBox.width / 2,
+    targetBox.y + targetBox.height / 2,
+    { steps: 12 },
+  );
+  await page.mouse.up();
+}
+
+function trackPageErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`console.error: ${message.text()}`);
+  });
+  return errors;
+}
+
+test.describe("Room flow", () => {
+  test.beforeEach(async () => {
+    await fetch(`${workerControlUrl}/reset`, { method: "POST" });
+  });
+
+  test("handles failed-only queue, retry recovery, native 0-semitone playback, and lyrics", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    await signUpAndCreateRoom(page, "retry");
+
+    await expect(page.getByText("1 here", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Good company. Great music.")).toBeVisible();
+
+    await queueSong(
+      page,
+      songUrl("retryable-1", { title: "Retryable Song", fail: true, retrySucceeds: true }),
+    );
+
+    const queuePanel = page.getByRole("tabpanel", { name: /Queue/ });
+    await expect(queuePanel.getByText("Video is private or unavailable")).toBeVisible();
+    await expect(queuePanel.getByRole("button", { name: /Retry/i })).toBeVisible();
+    // Failed-only queue should not pretend music is still on its way.
+    await expect(page.getByText("Good company. Great music.")).toBeVisible();
+    await expect(page.getByText("Your music is on its way.")).toHaveCount(0);
+
+    await queuePanel.getByRole("button", { name: /Retry/i }).click();
+
+    const playerRegion = page.getByRole("region", { name: "Player" });
+    await expect(playerRegion.getByRole("heading", { name: "Retryable Song" })).toBeVisible();
+
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const video = document.querySelector("video");
+          return video
+            ? {
+                paused: video.paused,
+                muted: video.muted,
+                readyState: video.readyState,
+                currentTime: video.currentTime,
+              }
+            : null;
+        }),
+      )
+      .toMatchObject({ paused: false, muted: false });
+
+    await expect(page.getByText("Ready to join the party?")).toHaveCount(0);
+
+    await page.getByRole("tab", { name: "Lyrics" }).click();
+    const lyricsPanel = page.getByRole("tabpanel", { name: "Lyrics" });
+    await expect(lyricsPanel.getByText("Welcome")).toBeVisible();
+    await expect(lyricsPanel.getByText("Partyroom")).toBeVisible();
+    await expect(lyricsPanel.getByText("sing")).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test("promotes ready songs past held jobs, persists drag reorder, removes optimistically, and keeps progress monotonic", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    await signUpAndCreateRoom(page, "queue");
+
+    await queueSong(page, songUrl("slow-1", { title: "Slow Processing Song", hold: "slow-e2e" }));
+    await expect(page.getByText("Your music is on its way.")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "View processing progress for Slow Processing Song" }),
+    ).toContainText("%");
+
+    // Ready-first promotion skips the held job while preserving its queue position.
+    await queueSong(page, songUrl("beta-1", { title: "Song Beta" }));
+    const playerRegion = page.getByRole("region", { name: "Player" });
+    await expect(playerRegion.getByRole("heading", { name: "Song Beta" })).toBeVisible();
+    // Pause Song Beta so the 15s fixture does not auto-advance while testing queue actions.
+    await pausePlayback(page);
+
+    await queueSong(page, songUrl("gamma-1", { title: "Song Gamma" }));
+    await queueSong(page, songUrl("delta-1", { title: "Song Delta" }));
+
+    const queueItems = page.getByRole("tabpanel", { name: /Queue/ }).getByRole("listitem");
+    await expect(queueItems).toHaveCount(3);
+    await expect(queueItems.nth(0)).toContainText("Slow Processing Song");
+    await expect(queueItems.nth(1)).toContainText("Song Gamma");
+    await expect(queueItems.nth(2)).toContainText("Song Delta");
+    // Wait until Gamma and Delta finish processing so drag targets have stable asset keys.
+    await expect(queueItems.nth(1)).not.toContainText("Processing…");
+    await expect(queueItems.nth(2)).not.toContainText("Processing…");
+
+    await dragQueueItem(page, "Reorder Song Delta", "Reorder Song Gamma");
+
+    await expect(queueItems.nth(0)).toContainText("Slow Processing Song");
+    await expect(queueItems.nth(1)).toContainText("Song Delta");
+    await expect(queueItems.nth(2)).toContainText("Song Gamma");
+
+    // Allow the reorder Convex mutation to commit before reloading (UI updated optimistically).
+    await page.waitForTimeout(750);
+    await page.reload();
+    await expect(queueItems).toHaveCount(3);
+    await expect(queueItems.nth(0)).toContainText("Slow Processing Song");
+    await expect(queueItems.nth(1)).toContainText("Song Delta");
+    await expect(queueItems.nth(2)).toContainText("Song Gamma");
+
+    // Optimistic remove clears Song Gamma cleanly.
+    await page.getByRole("button", { name: "Remove Song Gamma from queue" }).click();
+    await expect(queueItems).toHaveCount(2);
+    await expect(queueItems.nth(0)).toContainText("Slow Processing Song");
+    await expect(queueItems.nth(1)).toContainText("Song Delta");
+
+    // Watch progress percentage while releasing the held job to confirm it never jumps backwards.
+    await page.evaluate(() => {
+      const history: number[] = [];
+      const record = () => {
+        const button = document.querySelector(
+          'button[aria-label="View processing progress for Slow Processing Song"]',
+        );
+        const match = button?.textContent?.match(/(\d+)%/);
+        if (!match) return;
+        const value = Number(match[1]);
+        if (history[history.length - 1] !== value) history.push(value);
+      };
+      record();
+      const observer = new MutationObserver(record);
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      (window as unknown as Record<string, unknown>).__progressHistory = history;
+      (window as unknown as Record<string, unknown>).__progressObserver = observer;
+    });
+
+    await releaseWorkerHold("slow-e2e");
+    await expect(
+      page.getByRole("button", { name: "View processing progress for Slow Processing Song" }),
+    ).toHaveCount(0);
+
+    const history = await page.evaluate(() => {
+      const win = window as unknown as {
+        __progressHistory?: number[];
+        __progressObserver?: MutationObserver;
+      };
+      win.__progressObserver?.disconnect();
+      return win.__progressHistory ?? [];
+    });
+    expect(history.length).toBeGreaterThan(0);
+    for (let index = 1; index < history.length; index++) {
+      expect(history[index]).toBeGreaterThanOrEqual(history[index - 1]!);
+    }
+
+    expect(errors).toEqual([]);
+  });
+
+  test("lazily transposes 0 -> +1 -> +2 -> 0, preserves local mute, and keeps presence on tab hide", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    await signUpAndCreateRoom(page, "transpose");
+
+    await queueSong(page, songUrl("transpose-1", { title: "Transpose Track" }));
+    const playerRegion = page.getByRole("region", { name: "Player" });
+    await expect(playerRegion.getByRole("heading", { name: "Transpose Track" })).toBeVisible();
+
+    await expect
+      .poll(async () => page.evaluate(() => document.querySelector("video")?.muted ?? null))
+      .toBe(false);
+
+    // 0 -> +1 activates lazy Web Audio transposition and mutes the native <video> element.
+    await selectSongKey(page, "+1 semitone");
+    const badge = page.locator('[title="Song transposition in semitones"]');
+    await expect(badge).toHaveText("+1 semitone");
+    await expect
+      .poll(async () => page.evaluate(() => document.querySelector("video")?.muted ?? null))
+      .toBe(true);
+
+    // +1 -> +2 reuses the audio output cleanly.
+    await selectSongKey(page, "+2 semitones");
+    await expect(badge).toHaveText("+2 semitones");
+    await expect
+      .poll(async () => page.evaluate(() => document.querySelector("video")?.muted ?? null))
+      .toBe(true);
+
+    // +2 -> 0 disposes transposition and restores native unmuted audio.
+    await selectSongKey(page, "Original");
+    await expect(badge).toHaveCount(0);
+    await expect
+      .poll(async () => page.evaluate(() => document.querySelector("video")?.muted ?? null))
+      .toBe(false);
+
+    // Local mute toggled while transposed is preserved when returning to Original (0).
+    await closePopover(page);
+    await pausePlayback(page);
+    await selectSongKey(page, "+1 semitone");
+    await expect(badge).toHaveText("+1 semitone");
+    await expect
+      .poll(async () => page.evaluate(() => document.querySelector("video")?.muted ?? null))
+      .toBe(true);
+
+    await closePopover(page);
+    await page.locator("media-player").focus();
+    await page.keyboard.press("m");
+
+    await selectSongKey(page, "Original");
+    await expect(badge).toHaveCount(0);
+    await expect
+      .poll(async () => page.evaluate(() => document.querySelector("video")?.muted ?? null))
+      .toBe(true);
+
+    await closePopover(page);
+    await page.locator("media-player").focus();
+    await page.keyboard.press("m");
+    await expect
+      .poll(async () => page.evaluate(() => document.querySelector("video")?.muted ?? null))
+      .toBe(false);
+
+    // Switching away from the tab should not disconnect presence or pause solo playback.
+    await resumePlayback(page);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForTimeout(1500);
+    await expect(page.getByText("1 here", { exact: true }).first()).toBeVisible();
+    expect(await page.evaluate(() => document.querySelector("video")?.paused ?? true)).toBe(false);
+
+    expect(errors).toEqual([]);
+  });
+
+  test("shows lyrics enrichment status until synced lyrics arrive and syncs a second guest tab", async ({
+    browser,
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    const roomUrl = await signUpAndCreateRoom(page, "lyrics");
+
+    await setWorkerHold("transcribe", "lyrics-e2e");
+    await queueSong(
+      page,
+      songUrl("delayed-lyrics-1", {
+        title: "Delayed Lyrics Song",
+      }),
+    );
+
+    const playerRegion = page.getByRole("region", { name: "Player" });
+    await expect(playerRegion.getByRole("heading", { name: "Delayed Lyrics Song" })).toBeVisible();
+    await pausePlayback(page);
+
+    await page.getByRole("tab", { name: "Lyrics" }).click();
+    const lyricsPanel = page.getByRole("tabpanel", { name: "Lyrics" });
+    await expect(lyricsPanel.getByText("Generating synced lyrics…")).toBeVisible();
+
+    await releaseWorkerHold("lyrics-e2e");
+    await expect(lyricsPanel.getByText("Welcome")).toBeVisible();
+    await expect(lyricsPanel.getByText("Partyroom")).toBeVisible();
+
+    // Open a separate guest context to verify real multi-user presence & room sync.
+    const guestContext = await browser.newContext();
+    const guestPage = await guestContext.newPage();
+    const guestErrors = trackPageErrors(guestPage);
+    try {
+      await guestPage.goto(roomUrl);
+      await expect(
+        guestPage.getByRole("region", { name: "Player" }).getByRole("heading", {
+          name: "Delayed Lyrics Song",
+        }),
+      ).toBeVisible();
+      await expect(page.getByText("2 here", { exact: true }).first()).toBeVisible();
+
+      const syncButton = guestPage.getByRole("button", { name: /Sync video/i });
+      if (await syncButton.isVisible()) {
+        await syncButton.click();
+        await expect(syncButton).toHaveCount(0);
+      }
+      expect(guestErrors).toEqual([]);
+    } finally {
+      await guestContext.close();
+    }
+
+    expect(errors).toEqual([]);
+  });
+});
