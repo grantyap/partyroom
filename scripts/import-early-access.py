@@ -1,4 +1,4 @@
-r"""One-time complimentary Stripe import; keep the private CSV and credentials out of Git.
+r"""Import complimentary early-access grants into Convex; keep the private CSV and credentials out of Git.
 
 From the repository root:
     python3 scripts/import-early-access.py '/path/to/Form Responses 1.csv'
@@ -9,8 +9,8 @@ Dry run is the default; --apply requires a sandbox Stripe price. Live import is 
         --env-file /path/to/production-connection.env
 
 The connection file supplies CONVEX_SELF_HOSTED_URL and CONVEX_SELF_HOSTED_ADMIN_KEY.
-The Stripe key stays in Convex; recipients are sent over stdin, not command-line arguments.
-Retries skip existing grants, including canceled ones; duplicate Stripe customers require review.
+Recipients are sent over stdin, not command-line arguments.
+Retries skip existing grants, including revoked ones.
 """
 import argparse
 import csv
@@ -21,7 +21,7 @@ import subprocess
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("csv", type=Path)
-parser.add_argument("--apply", action="store_true", help="Import into the configured Convex/Stripe sandbox")
+parser.add_argument("--apply", action="store_true", help="Import into the configured Convex deployment")
 parser.add_argument("--live", action="store_true", help="Explicitly require a live Stripe price")
 parser.add_argument("--env-file", default=".env.local", help="Convex CLI connection file in packages/backend")
 args = parser.parse_args()
@@ -37,7 +37,7 @@ with args.csv.open(encoding="utf-8-sig", newline="") as source:
             parser.error(f"Invalid or missing email at CSV row {row_number}")
         recipients[email] = {"email": email, "name": (row.get("Name") or "").strip()}
 
-print(f"{len(recipients)} unique recipients; target: {'live' if args.live else 'sandbox'}.")
+print(f"{len(recipients)} unique recipients; target: {'live' if args.live else 'sandbox'}; env-file: {args.env_file}.")
 if args.apply:
     backend = Path(__file__).resolve().parents[1] / "packages" / "backend"
     values = list(recipients.values())
@@ -50,7 +50,7 @@ const { CONVEX_SELF_HOSTED_URL: url, CONVEX_SELF_HOSTED_ADMIN_KEY: key } = proce
 if (!url || !key) throw new Error('Configure the self-hosted Convex URL and admin key');
 const client = new ConvexHttpClient(url);
 client.setAdminAuth(key);
-console.log(await client.function(makeFunctionReference('billingStripe:importEarlyAccess'), undefined, JSON.parse(await Bun.stdin.text())));
+console.log(await client.function(makeFunctionReference('billing:importEarlyAccess'), undefined, JSON.parse(await Bun.stdin.text())));
 """],
             cwd=backend,
             input=json.dumps({"recipients": values[offset:offset + 100], "expectedLivemode": args.live}),

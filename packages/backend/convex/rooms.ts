@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { authComponent, getCurrentUserImpl } from "./auth";
+import { getPremiumAccess, requirePremium } from "./billingAccess";
 import { capabilities, requireCapability, type RoomPermission } from "./capabilities";
 import {
   defaultRoomMemberPermissions,
@@ -37,30 +38,50 @@ const roomMemberPermissionByCapability = {
   [capabilities.rooms.chat]: "sendChat",
 } as const;
 
+const roomAccessResultSchema = v.union(
+  v.object({ status: v.literal("ok"), room: roomDocSchema }),
+  v.object({ status: v.literal("not_found") }),
+  v.object({ status: v.literal("premium_required") }),
+);
+
+async function resolveRoomReadAccess(ctx: QueryCtx | MutationCtx, name: string) {
+  const user = await getCurrentUserImpl(ctx);
+  if (!user) {
+    throw new Error("Unauthenticated");
+  }
+  const room = await ctx.db
+    .query("rooms")
+    .withIndex("by_name", (q) => q.eq("name", name))
+    .first();
+  if (!room) {
+    return { status: "not_found" as const, user };
+  }
+  const host = room.owner === user._id ? user : await authComponent.getAnyUserById(ctx, room.owner);
+  if (!host) {
+    return { status: "not_found" as const, user };
+  }
+  if (!(await getPremiumAccess(ctx, host)).premium) {
+    return { status: "premium_required" as const, user };
+  }
+  return {
+    status: "ok" as const,
+    user,
+    room: {
+      ...room,
+      memberPermissions: room.memberPermissions ?? defaultRoomMemberPermissions,
+    },
+  };
+}
+
 export const getRoomByName = query({
   args: {
     name: v.string(),
   },
-  returns: roomDocSchema,
+  returns: roomAccessResultSchema,
   handler: async (ctx, { name }) => {
-    const user = await getCurrentUserImpl(ctx);
-    if (!user) {
-      throw new Error("Unauthenticated");
-    }
-    const room = await ctx.db
-      .query("rooms")
-      .withIndex("by_name", (q) => q.eq("name", name))
-      .first();
-    if (!room) {
-      throw new Error("Room not found");
-    }
-
-    await requireRoomAction(ctx, room._id, capabilities.rooms.read);
-
-    return {
-      ...room,
-      memberPermissions: room.memberPermissions ?? defaultRoomMemberPermissions,
-    };
+    const access = await resolveRoomReadAccess(ctx, name);
+    if (access.status !== "ok") return { status: access.status };
+    return { status: "ok" as const, room: access.room };
   },
 });
 
@@ -123,16 +144,12 @@ export const getRecentRooms = query({
 
 export const recordRoomVisitByName = mutation({
   args: { name: v.string() },
-  returns: roomDocSchema,
+  returns: roomAccessResultSchema,
   handler: async (ctx, { name }) => {
-    const user = await getCurrentUserImpl(ctx);
-    if (!user) {
-      throw new Error("Unauthenticated");
-    }
-
-    const room = await recordRoomVisitByNameForUser(ctx, name, user._id);
-    await requireRoomAction(ctx, room._id, capabilities.rooms.read);
-    return room;
+    const access = await resolveRoomReadAccess(ctx, name);
+    if (access.status !== "ok") return { status: access.status };
+    const room = await recordRoomVisitByNameForUser(ctx, name, access.user._id);
+    return { status: "ok" as const, room };
   },
 });
 
@@ -181,6 +198,10 @@ export const createRoom = mutation({
     }
 
     requireCapability(user, capabilities.rooms.create);
+    if (!("emailVerified" in user) || user.emailVerified !== true) {
+      throw new Error("Verify your email before creating a room");
+    }
+    await requirePremium(ctx, user);
 
     const roomName = name || generateSlug();
     const room = await ctx.db.insert("rooms", {
@@ -260,5 +281,8 @@ export async function requireRoomAction(
   const room = await ctx.db.get("rooms", roomId);
   if (!room) throw new Error("Room not found");
   requireRoomPermission({ user: user._id, room, permission });
+  const host = room.owner === user._id ? user : await authComponent.getAnyUserById(ctx, room.owner);
+  if (!host) throw new Error("Room host not found");
+  await requirePremium(ctx, host);
   return { room, user };
 }

@@ -1,8 +1,8 @@
-import { httpRouter } from "convex/server";
 import { registerRoutes } from "@convex-dev/stripe";
-import { components } from "./_generated/api";
-import { handleBillingEvent } from "./billingStripe";
+import { httpRouter } from "convex/server";
+import { components, internal } from "./_generated/api";
 import { authComponent, createAuth } from "./auth";
+import { reconcileSubscriptionWebhook } from "./billing";
 import { webhook as resendWebhook } from "./email";
 import {
   artifactRegister as registerActivityArtifact,
@@ -20,7 +20,44 @@ const http = httpRouter();
 // Subscribe to customer.created/updated/deleted, customer.subscription.created/updated/deleted,
 // checkout.session.completed, and invoice.created/finalized/updated/paid/payment_failed.
 // Self-hosted deployments use their own HTTP origin; locally use the dev webhook tunnel.
-registerRoutes(http, components.stripe, { onEvent: handleBillingEvent });
+registerRoutes(http, components.stripe, {
+  webhookPath: "/stripe/webhook",
+  events: {
+    "customer.created": async (ctx, event) => {
+      const customer = event.data.object;
+      await ctx.runMutation(internal.billing.rescrubDeletedCustomer, {
+        stripeCustomerId: customer.id,
+        userId:
+          typeof customer.metadata?.userId === "string" ? customer.metadata.userId : undefined,
+      });
+    },
+    "customer.updated": async (ctx, event) => {
+      const customer = event.data.object;
+      await ctx.runMutation(internal.billing.rescrubDeletedCustomer, {
+        stripeCustomerId: customer.id,
+        userId:
+          typeof customer.metadata?.userId === "string" ? customer.metadata.userId : undefined,
+      });
+    },
+    "customer.deleted": async (ctx, event) => {
+      const customer = event.data.object;
+      await ctx.runMutation(internal.billing.recordCustomerDeleted, {
+        stripeCustomerId: customer.id,
+        userId:
+          typeof customer.metadata?.userId === "string" ? customer.metadata.userId : undefined,
+      });
+    },
+    "customer.subscription.created": async (ctx, event) => {
+      await reconcileSubscriptionWebhook(ctx, event);
+    },
+    "customer.subscription.updated": async (ctx, event) => {
+      await reconcileSubscriptionWebhook(ctx, event);
+    },
+    "customer.subscription.deleted": async (ctx, event) => {
+      await reconcileSubscriptionWebhook(ctx, event);
+    },
+  },
+});
 
 authComponent.registerRoutes(http, createAuth);
 // Resend destination: <public Convex HTTP origin>/resend/webhook; subscribe to all email.* events.

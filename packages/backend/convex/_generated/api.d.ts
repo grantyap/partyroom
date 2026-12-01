@@ -16,7 +16,6 @@ import type * as activities_workflowManager from "../activities/workflowManager.
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
 import type * as billingAccess from "../billingAccess.js";
-import type * as billingStripe from "../billingStripe.js";
 import type * as capabilities from "../capabilities.js";
 import type * as chat from "../chat.js";
 import type * as crons from "../crons.js";
@@ -63,7 +62,6 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   billing: typeof billing;
   billingAccess: typeof billingAccess;
-  billingStripe: typeof billingStripe;
   capabilities: typeof capabilities;
   chat: typeof chat;
   crons: typeof crons;

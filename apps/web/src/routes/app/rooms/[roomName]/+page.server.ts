@@ -12,31 +12,23 @@ export const load: PageServerLoad = async ({ params, parent }) => {
   }
 
   const client = createConvexHttpClient();
+  const result = await client.mutation(api.rooms.recordRoomVisitByName, { name: roomName });
 
-  const room = await (async () => {
-    try {
-      return await client.mutation(api.rooms.recordRoomVisitByName, { name: roomName });
-    } catch (err) {
-      if (!(err instanceof Error)) {
-        throw err;
-      }
+  if (result.status === "not_found") {
+    error(404, "Not Found");
+  }
 
-      if (err.message.includes("Premium subscription required")) {
-        return null;
-      }
-
-      // TODO: Maybe create a custom AppError so we can statically check this.
-      if (err.message.toLowerCase().includes("room not found")) {
-        error(404, "Not Found");
-      }
-
-      throw err;
-    }
-  })();
+  if (result.status === "premium_required") {
+    return {
+      room: null,
+      user,
+      premiumRequired: true,
+    };
+  }
 
   return {
-    room,
+    room: result.room,
     user,
-    premiumRequired: room === null,
+    premiumRequired: false,
   };
 };

@@ -197,23 +197,42 @@ async function fallbackPipeline(routingVersion: 1 | 2 = 2) {
   registerStripe(t);
   vi.stubEnv("STRIPE_PREMIUM_PRICE_ID", "price_premium");
   vi.spyOn(authComponent, "getAuthUser").mockResolvedValue({
+    _id: "user",
+    email: "guest@example.com",
+    emailVerified: true,
+  } as never);
+  vi.spyOn(authComponent, "getAnyUserById").mockResolvedValue({
     _id: "owner",
-    email: "owner@example.com",
+    email: "host@example.com",
     emailVerified: true,
   } as never);
   await t.mutation(components.stripe.public.createOrUpdateCustomer, {
     stripeCustomerId: "cus_owner",
     metadata: { userId: "owner" },
   });
+  const periodEnd = Date.now() / 1000 + 86400;
   await t.mutation(components.stripe.private.handleSubscriptionUpdated, {
     stripeSubscriptionId: "sub_owner",
     stripeCustomerId: "cus_owner",
     status: "active",
-    currentPeriodEnd: (Date.now() + 86_400_000) / 1000,
+    currentPeriodEnd: periodEnd,
     cancelAtPeriodEnd: false,
     priceId: "price_premium",
-    metadata: { userId: "owner" },
   });
+  await t.run((ctx) =>
+    ctx.db.insert("billingSubscriptionGuards", {
+      stripeSubscriptionId: "sub_owner",
+      revision: 1,
+      terminal: false,
+      stripeCustomerId: "cus_owner",
+      status: "active",
+      priceId: "price_premium",
+      currentPeriodEnd: periodEnd,
+      cancelAtPeriodEnd: false,
+      quantity: 1,
+      metadata: {},
+    }),
+  );
   const roomId = await t.run(async (ctx) => {
     await ctx.db.insert("migrationRuns", {
       migrationId: "workflow-state-redesign-v1",
@@ -242,7 +261,7 @@ async function fallbackPipeline(routingVersion: 1 | 2 = 2) {
   });
   const { jobId } = await t.mutation(internal.media.jobs.request, {
     roomId,
-    requestedBy: "owner",
+    requestedBy: "user",
     requestKey: "fallback",
     encryptedSource: "encrypted",
     sourceIv: "iv",

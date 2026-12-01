@@ -5,21 +5,29 @@ import { mediaTables } from "./media/schema";
 import { roomPlaybackState } from "./playback.schema";
 
 export default defineSchema({
-  billingPeriods: defineTable({
+  complimentaryGrants: defineTable({
+    email: v.string(),
+    name: v.optional(v.string()),
+    status: v.union(v.literal("active"), v.literal("revoked")),
+    revokedAt: v.optional(v.number()),
+  }).index("by_email", ["email"]),
+  billingSubscriptionGuards: defineTable({
     stripeSubscriptionId: v.string(),
-    expiresAt: v.number(),
-    expired: v.boolean(),
+    revision: v.number(),
+    terminal: v.boolean(),
+    stripeCustomerId: v.optional(v.string()),
+    status: v.optional(v.string()),
+    priceId: v.optional(v.string()),
+    currentPeriodEnd: v.optional(v.number()),
+    cancelAtPeriodEnd: v.optional(v.boolean()),
+    cancelAt: v.optional(v.number()),
+    quantity: v.optional(v.number()),
+    metadata: v.optional(v.any()),
   }).index("by_subscription", ["stripeSubscriptionId"]),
-  billingRenewals: defineTable({
-    stripeInvoiceId: v.string(),
-    stripeSubscriptionId: v.string(),
-    invoiceCreated: v.number(),
-    firstFailureAt: v.optional(v.number()),
-    paid: v.boolean(),
-    expired: v.boolean(),
-  })
-    .index("by_invoice", ["stripeInvoiceId"])
-    .index("by_subscription_and_created", ["stripeSubscriptionId", "invoiceCreated"]),
+  billingCustomerDeletions: defineTable({
+    userId: v.string(),
+    deletedCustomerIds: v.array(v.string()),
+  }).index("by_user", ["userId"]),
   ...mediaTables,
   rooms: defineTable({
     owner: v.string(),
