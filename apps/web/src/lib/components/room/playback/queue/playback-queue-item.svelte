@@ -52,6 +52,7 @@ replace that content while keeping the sortable item shell.
 	import { formatDuration } from "../../media-format";
 	import MediaProgressPopover from "../../media/media-progress-popover.svelte";
 	import { usePlayback } from "../context.svelte";
+	import { getQueueListErrorReporter } from "./context";
 	import SortableQueueItem from "./sortable-queue-item.svelte";
 
 	let {
@@ -67,6 +68,7 @@ replace that content while keeping the sortable item shell.
 	} = $props();
 
 	const playbackContext = usePlayback();
+	const listReportError = getQueueListErrorReporter();
 	const removeItem = useMutation(api.playback.remove);
 	const reprocessItem = useMutation(api.media.jobs.reprocess);
 	let removing = $state(false);
@@ -96,8 +98,9 @@ replace that content while keeping the sortable item shell.
 	async function remove() {
 		if (removing) return;
 		removing = true;
+		const reportRemoveError = onError ?? listReportError;
 		actionError = null;
-		onError?.(null);
+		reportRemoveError?.(null);
 		try {
 			await removeItem(
 				{
@@ -130,7 +133,7 @@ replace that content while keeping the sortable item shell.
 		} catch (cause) {
 			const message =
 				cause instanceof Error ? cause.message : "Unable to remove song";
-			if (onError) onError(message);
+			if (reportRemoveError) reportRemoveError(message);
 			else actionError = message;
 		} finally {
 			removing = false;

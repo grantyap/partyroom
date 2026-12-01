@@ -7,6 +7,7 @@ import {
   parseLyricsfile,
   parseSyncedLyrics,
   rankLrclibMatches,
+  resolveLrclibOrigin,
   retryAfterMilliseconds,
   suggestLyricsOffsetMs,
 } from "./lrclib";
@@ -512,5 +513,19 @@ lines:
     }));
     const generated = reference.map(({ time, value }) => ({ time: time + 8, value }));
     expect(suggestLyricsOffsetMs(reference, generated, "word")).toBe(8_000);
+  });
+});
+
+describe("resolveLrclibOrigin", () => {
+  test("defaults to lrclib.net and normalizes valid HTTP(S) origins", () => {
+    expect(resolveLrclibOrigin(undefined)).toBe("https://lrclib.net");
+    expect(resolveLrclibOrigin("  ")).toBe("https://lrclib.net");
+    expect(resolveLrclibOrigin("http://127.0.0.1:4199/ignored/path")).toBe("http://127.0.0.1:4199");
+  });
+
+  test("rejects non-HTTP(S) schemes and embedded credentials", () => {
+    expect(() => resolveLrclibOrigin("file:///etc/passwd")).toThrow(/http or https/i);
+    expect(() => resolveLrclibOrigin("https://user:secret@lrclib.net")).toThrow(/credentials/i);
+    expect(() => resolveLrclibOrigin("not-a-url")).toThrow(/valid HTTP\(S\) origin/i);
   });
 });
