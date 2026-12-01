@@ -1,33 +1,49 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const webDir = resolve(here, "../..");
 const rootDir = resolve(webDir, "../..");
 const backendDir = resolve(rootDir, "packages/backend");
+const convexCli = resolve(
+  rootDir,
+  "node_modules/.bin",
+  process.platform === "win32" ? "convex.cmd" : "convex",
+);
 
 const convexPort = Number(process.env.E2E_CONVEX_PORT ?? 3220);
 const sitePort = Number(process.env.E2E_CONVEX_SITE_PORT ?? 3221);
 const webPort = Number(process.env.E2E_WEB_PORT ?? 4173);
 const workerControlPort = Number(process.env.E2E_WORKER_CONTROL_PORT ?? 4199);
 
-function convexBinariesDir() {
-  if (process.platform === "win32") {
-    const base = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
-    return join(base, "convex", "binaries");
+function envWithoutConvex(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !key.startsWith("CONVEX_")) env[key] = value;
   }
-  return join(homedir(), ".cache", "convex", "binaries");
+  return { ...env, ...extra };
 }
 
-function findCachedConvexBinary(): string | null {
-  if (process.env.CONVEX_LOCAL_BACKEND_PATH && existsSync(process.env.CONVEX_LOCAL_BACKEND_PATH)) {
+function convexBinariesDir(homeDir = homedir(), localAppData = process.env.LOCALAPPDATA) {
+  if (process.platform === "win32") {
+    const base = localAppData ?? join(homeDir, "AppData", "Local");
+    return join(base, "convex", "binaries");
+  }
+  return join(homeDir, ".cache", "convex", "binaries");
+}
+
+function findCachedConvexBinary(binariesDir = convexBinariesDir()): string | null {
+  if (
+    binariesDir === convexBinariesDir() &&
+    process.env.CONVEX_LOCAL_BACKEND_PATH &&
+    existsSync(process.env.CONVEX_LOCAL_BACKEND_PATH)
+  ) {
     return process.env.CONVEX_LOCAL_BACKEND_PATH;
   }
-  const binariesDir = convexBinariesDir();
   if (!existsSync(binariesDir)) return null;
   const binName = process.platform === "win32" ? "convex-local-backend.exe" : "convex-local-backend";
   const entries = readdirSync(binariesDir).sort().reverse();
@@ -44,24 +60,34 @@ function ensureConvexBinary(): string {
 
   console.log("Downloading local Convex backend binary via convex CLI...");
   const scratch = mkdtempSync(join(tmpdir(), "partyroom-convex-dl-"));
+  const scratchHome = join(scratch, "home");
+  const scratchLocalAppData = join(scratchHome, "AppData", "Local");
   try {
     mkdirSync(join(scratch, "convex"), { recursive: true });
+    mkdirSync(scratchHome, { recursive: true });
     writeFileSync(join(scratch, "package.json"), JSON.stringify({ dependencies: { convex: "*" } }) + "\n");
-    const env: NodeJS.ProcessEnv = { ...process.env, CONVEX_AGENT_MODE: "anonymous" };
-    delete env.CONVEX_DEPLOYMENT;
-    delete env.CONVEX_SELF_HOSTED_URL;
-    delete env.CONVEX_SELF_HOSTED_ADMIN_KEY;
-    const convexCli = resolve(
-      rootDir,
-      "node_modules/.bin",
-      process.platform === "win32" ? "convex.cmd" : "convex",
-    );
+    // Isolate both HOME and all CONVEX_* env vars so bootstrap can never contact a real deployment.
+    const env = envWithoutConvex({
+      CONVEX_AGENT_MODE: "anonymous",
+      HOME: scratchHome,
+      USERPROFILE: scratchHome,
+      LOCALAPPDATA: scratchLocalAppData,
+    });
     spawnSync(convexCli, ["dev", "--once", "--tail-logs", "disable"], {
       cwd: scratch,
       env,
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 90_000,
     });
+
+    const scratchBinaries = convexBinariesDir(scratchHome, scratchLocalAppData);
+    const scratchBinary = findCachedConvexBinary(scratchBinaries);
+    if (scratchBinary) {
+      const versionDir = dirname(scratchBinary);
+      const targetDir = join(convexBinariesDir(), versionDir.split(/[\\/]/).pop()!);
+      mkdirSync(convexBinariesDir(), { recursive: true });
+      cpSync(versionDir, targetDir, { recursive: true });
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -109,18 +135,39 @@ async function main() {
   const children = new Set<ChildProcess>();
   let stopping = false;
 
-  const stop = (code = 0) => {
+  const stop = async (code = 0) => {
     if (stopping) return;
     stopping = true;
+    const running = [...children];
+    const waitForExit = Promise.all(
+      running.map(
+        (child) =>
+          new Promise<void>((done) => {
+            if (child.exitCode !== null || child.signalCode !== null) {
+              done();
+              return;
+            }
+            child.once("exit", () => done());
+            child.kill("SIGTERM");
+          }),
+      ),
+    );
+    await Promise.race([
+      waitForExit,
+      new Promise<void>((done) => setTimeout(done, 3_500)),
+    ]);
     for (const child of children) {
-      if (!child.killed) child.kill("SIGTERM");
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+      }
     }
     rmSync(stateDir, { recursive: true, force: true });
     process.exit(code);
   };
 
-  process.on("SIGINT", () => stop(0));
-  process.on("SIGTERM", () => stop(0));
+  process.on("SIGINT", () => void stop(0));
+  process.on("SIGTERM", () => void stop(0));
+  process.on("SIGHUP", () => void stop(0));
 
   const track = (child: ChildProcess, label: string) => {
     children.add(child);
@@ -128,7 +175,7 @@ async function main() {
       children.delete(child);
       if (!stopping) {
         console.error(`${label} exited unexpectedly (code=${code}, signal=${signal})`);
-        stop(code ?? 1);
+        void stop(code ?? 1);
       }
     });
     return child;
@@ -191,11 +238,9 @@ async function main() {
       { mode: 0o600 },
     );
 
-    const cliEnv: NodeJS.ProcessEnv = { ...process.env };
-    delete cliEnv.CONVEX_DEPLOYMENT;
-    delete cliEnv.CONVEX_DEPLOY_KEY;
+    const cliEnv = envWithoutConvex();
 
-    runChecked("bunx", ["convex", "env", "set", "--force", "--env-file", convexEnvFile], {
+    runChecked(convexCli, ["env", "set", "--force", "--env-file", convexEnvFile], {
       cwd: backendDir,
       env: cliEnv,
       input: [
@@ -209,9 +254,8 @@ async function main() {
     });
 
     runChecked(
-      "bunx",
+      convexCli,
       [
-        "convex",
         "deploy",
         "--typecheck",
         "disable",
@@ -255,7 +299,7 @@ async function main() {
     console.log(`E2E stack ready: web=${webUrl} convex=${convexUrl} worker=http://127.0.0.1:${workerControlPort}`);
   } catch (error) {
     console.error(error);
-    stop(1);
+    await stop(1);
   }
 }
 

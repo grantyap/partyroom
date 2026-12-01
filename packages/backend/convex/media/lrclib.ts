@@ -4,8 +4,22 @@ import { z } from "zod";
 import { internalAction } from "../_generated/server";
 import { lyricObservation } from "./validators";
 
-function lrclibOrigin() {
-  return process.env.LRCLIB_ORIGIN?.trim().replace(/\/+$/, "") || "https://lrclib.net";
+export function resolveLrclibOrigin(raw = process.env.LRCLIB_ORIGIN) {
+  const value = raw?.trim();
+  if (!value) return "https://lrclib.net";
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("LRCLIB_ORIGIN must be a valid HTTP(S) origin");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("LRCLIB_ORIGIN must use http or https");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("LRCLIB_ORIGIN must not include credentials");
+  }
+  return parsed.origin;
 }
 const USER_AGENT = "Partyroom/1.0 (https://github.com/grantyap/partyroom)";
 const MAX_RATE_LIMIT_ATTEMPTS = 3;
@@ -129,7 +143,7 @@ async function request(path: string, jobId: string, deadline?: number) {
   for (let attempt = 1; attempt <= MAX_RATE_LIMIT_ATTEMPTS; attempt += 1) {
     const remaining = deadline === undefined ? 60_000 : deadline - Date.now();
     if (remaining <= 0) throw new Error("LRCLIB fallback deadline exceeded");
-    const response = await fetch(`${lrclibOrigin()}${path}`, {
+    const response = await fetch(`${resolveLrclibOrigin()}${path}`, {
       headers: {
         Accept: "application/json",
         "User-Agent": USER_AGENT,
@@ -600,7 +614,7 @@ export async function fetchLyrics(args: {
       query: candidate.query,
       trackName: candidate.trackName,
       artistName: candidate.artistName,
-      url: `${lrclibOrigin()}${path}`,
+      url: `${resolveLrclibOrigin()}${path}`,
     });
     const response = await request(path, args.jobId, deadline);
     if (!response.ok) throw new Error(`LRCLIB search failed with HTTP ${response.status}`);
