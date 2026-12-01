@@ -41,6 +41,7 @@ working.
 	import type { Snippet } from "svelte";
 	import type { HTMLAttributes } from "svelte/elements";
 	import { usePlayback } from "../context.svelte";
+	import { setQueueListErrorReporter } from "./context";
 	import QueueEmpty from "./playback-queue-empty.svelte";
 	import QueueItem from "./playback-queue-item.svelte";
 	import { moveQueueItem, resolveBeforeItemKey } from "./reorder";
@@ -57,6 +58,9 @@ working.
 	const reorder = useMutation(api.playback.reorder);
 	let error = $state<string | null>(null);
 	let dragSnapshot = $state<Playback["queue"] | null>(null);
+	setQueueListErrorReporter((message) => {
+		error = message;
+	});
 	const displayedQueue = $derived(
 		dragSnapshot ?? playbackContext.playback?.queue ?? [],
 	);
@@ -148,13 +152,7 @@ working.
 			{...restProps}
 		>
 			{#each displayedQueue as item, index (item._id)}
-				<QueueItem
-					{item}
-					{index}
-					onError={(message) => {
-						error = message;
-					}}
-				/>
+				<QueueItem {item} {index} />
 			{/each}
 			<QueueEmpty />
 		</ul>

@@ -336,11 +336,17 @@ test.describe("Room flow", () => {
     await resumePlayback(page);
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await page.waitForTimeout(1500);
     await expect(page.getByText("1 here", { exact: true }).first()).toBeVisible();
     expect(await page.evaluate(() => document.querySelector("video")?.paused ?? true)).toBe(false);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+      Object.defineProperty(document, "hidden", { value: false, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
 
     expect(errors).toEqual([]);
   });
@@ -386,11 +392,48 @@ test.describe("Room flow", () => {
       ).toBeVisible();
       await expect(page.getByText("2 here", { exact: true }).first()).toBeVisible();
 
+      // Resume on host and verify the guest player actually syncs and advances near the host.
+      await resumePlayback(page);
+
       const syncButton = guestPage.getByRole("button", { name: /Sync video/i });
+      await expect
+        .poll(async () => {
+          if (await syncButton.isVisible()) return "needs-gesture";
+          const state = await guestPage.evaluate(() => {
+            const video = document.querySelector("video");
+            return video ? { paused: video.paused, currentTime: video.currentTime } : null;
+          });
+          return state && !state.paused ? "playing" : "waiting";
+        })
+        .not.toBe("waiting");
+
       if (await syncButton.isVisible()) {
         await syncButton.click();
         await expect(syncButton).toHaveCount(0);
       }
+
+      const initialGuestTime = await guestPage.evaluate(
+        () => document.querySelector("video")?.currentTime ?? 0,
+      );
+      await expect
+        .poll(async () =>
+          guestPage.evaluate(() => {
+            const video = document.querySelector("video");
+            return video ? { paused: video.paused, currentTime: video.currentTime } : null;
+          }),
+        )
+        .toMatchObject({ paused: false });
+      await expect
+        .poll(async () =>
+          guestPage.evaluate(() => document.querySelector("video")?.currentTime ?? 0),
+        )
+        .toBeGreaterThan(initialGuestTime + 0.5);
+
+      const [hostTime, guestTime] = await Promise.all([
+        page.evaluate(() => document.querySelector("video")?.currentTime ?? 0),
+        guestPage.evaluate(() => document.querySelector("video")?.currentTime ?? 0),
+      ]);
+      expect(Math.abs(guestTime - hostTime)).toBeLessThan(3);
       expect(guestErrors).toEqual([]);
     } finally {
       await guestContext.close();
