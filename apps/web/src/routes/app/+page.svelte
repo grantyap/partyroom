@@ -3,12 +3,17 @@
 	import { Button } from "#lib/components/ui/button/index.js";
 	import * as Empty from "#lib/components/ui/empty/index.js";
 	import * as Item from "#lib/components/ui/item/index.js";
+	import { useAuth } from "@mmailaender/convex-better-auth-svelte/svelte";
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
 	import { useMutation, useQuery } from "convex-svelte";
 
-	const user = useQuery(api.auth.getCurrentUser);
-	const rooms = useQuery(api.rooms.getRooms);
-	const recentRooms = useQuery(api.rooms.getRecentRooms);
+	const auth = useAuth();
+	const rooms = useQuery(api.rooms.getRooms, () =>
+		auth.isAuthenticated ? {} : "skip",
+	);
+	const recentRooms = useQuery(api.rooms.getRecentRooms, () =>
+		auth.isAuthenticated ? {} : "skip",
+	);
 
 	const createRoom = useMutation(api.rooms.createRoom);
 	let creating = $state(false);
@@ -35,7 +40,7 @@
 			<h1 class="font-heading text-2xl font-semibold">Rooms</h1>
 			<p class="text-sm text-muted-foreground">Pick up where you left off or start a room.</p>
 		</div>
-		<Button disabled={creating || !user.data} onclick={create}>
+		<Button disabled={creating || !auth.isAuthenticated} onclick={create}>
 			{creating ? "Creating…" : "Create room"}
 		</Button>
 	</header>
