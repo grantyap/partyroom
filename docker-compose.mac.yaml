@@ -5,7 +5,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      ACTIVITY_WORKER_WAKE_URLS: ${ACTIVITY_WORKER_WAKE_URLS:-http://media-worker:4100/wake,http://host.docker.internal:4200/wake,http://host.docker.internal:4300/wake,http://host.docker.internal:4500/wake,http://annotations-worker:4400/wake}
+      ACTIVITY_WORKER_WAKE_URLS: ${ACTIVITY_WORKER_WAKE_URLS:-media=http://media-worker:4100/wake,stems=http://host.docker.internal:4200/wake,lyrics=http://host.docker.internal:4300/wake,annotations=http://annotations-worker:4400/wake,metadata=http://host.docker.internal:4500/wake}
 
   metadata-worker:
     # dev:mac tasks run this worker natively: Docker cannot provide Metal acceleration.

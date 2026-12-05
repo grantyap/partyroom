@@ -492,6 +492,7 @@ export const listRoomMedia = query({
   handler: async (ctx, { roomId, queuedOnly }) => {
     await requireRoomAccess(ctx, roomId);
     let currentRoomMediaId: Id<"roomMedia"> | null = null;
+    const processingRoomMediaIds = new Set<Id<"roomMedia">>();
     const associations = queuedOnly
       ? (
           await Promise.all(
@@ -511,6 +512,11 @@ export const listRoomMedia = query({
                         ? playback.state.transport.current
                         : null;
                   currentRoomMediaId = current?.roomMedia ?? null;
+                  for (const item of playback.state.queue) {
+                    if (item.kind === "processing") {
+                      processingRoomMediaIds.add(item.roomMedia);
+                    }
+                  }
                   return [
                     ...(current ? [current.roomMedia] : []),
                     ...playback.state.queue.map((item) => item.roomMedia),
@@ -541,10 +547,12 @@ export const listRoomMedia = query({
                 .take(20)
             : [];
         const enrichment = asset ? await getMediaEnrichment(ctx, asset._id) : null;
-        // Queued items that are already ready do not render per-step progress, so
-        // skip loading workflow journals and activity rows for them.
-        const needsSteps =
-          !queuedOnly || (job?.state !== "ready" && job?.state !== "failed");
+        // Queued items that are no longer processing in playback do not render
+        // per-step progress, so skip loading workflow journals and activity
+        // rows for them. Keep loading steps while playback still marks the
+        // queue item as processing so progress never flashes 100% -> 0%
+        // between job completion and playback promotion.
+        const needsSteps = !queuedOnly || processingRoomMediaIds.has(association._id);
         const [
           managedSteps,
           sourceUrl,

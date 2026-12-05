@@ -1,15 +1,20 @@
 import { convexTest } from "convex-test";
 import type { WorkflowId } from "@convex-dev/workflow";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { components, internal } from "../_generated/api";
+import { api, components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import { authComponent } from "../auth";
+import { managedWorkflow } from "../activities/workflowManager";
 import { mediaTest, completedArtifacts } from "../../test/media";
 import { removeFromRoomImpl } from "./jobs";
 import { requeueRoomMedia } from "./domain/jobs";
 import { enqueueRoomMedia } from "../playback";
 import { defaultRoomMemberPermissions } from "../rooms.schema";
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 async function seedRoom(t: ReturnType<typeof convexTest>) {
   return await t.run(async (ctx) => {
@@ -988,5 +993,110 @@ describe("media jobs", () => {
       finalArtifactId: finalVideo,
       duration: 182.4,
     });
+  });
+
+  test("keeps queued step progress until playback promotes a ready job", async () => {
+    const t = mediaTest();
+    const { roomId, playbackId } = await seedPlaybackRoom(t);
+    const workflowId = "workflow-progress" as WorkflowId;
+    const created = await t.mutation(internal.media.jobs.createOrJoin, {
+      roomId,
+      requestedBy: "owner",
+      requestKey: "progress-race",
+      encryptedSource: "ciphertext",
+      sourceIv: "iv",
+    });
+    await t.mutation(internal.media.jobs.attachWorkflow, {
+      jobId: created.jobId,
+      workflowId,
+    });
+    await t.run(async (ctx) => {
+      await enqueueRoomMedia(ctx, {
+        roomId,
+        roomMediaId: created.roomMediaId,
+        addedBy: "owner",
+      });
+    });
+    const claim = await t.mutation(internal.media.jobs.claimAsset, {
+      workflowId,
+      jobId: created.jobId,
+      extractor: "youtube",
+      sourceId: "progress-race",
+      title: "Slow Processing Song",
+    });
+    const { artifactId: finalVideo } = await completedArtifacts(t, workflowId, ["artifactId"]);
+    await t.mutation(internal.media.jobs.recordStageResult, {
+      workflowId,
+      jobId: created.jobId,
+      result: { kind: "mux", artifactId: finalVideo! },
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch("mediaJobs", created.jobId, { state: "ready" });
+      await ctx.db.patch("mediaAssets", claim.assetId, { state: "ready" });
+      await ctx.db.patch("roomMedia", created.roomMediaId, { asset: claim.assetId });
+    });
+
+    vi.spyOn(authComponent, "getAuthUser").mockResolvedValue({
+      _id: "owner",
+      name: "Owner",
+      email: "owner@example.com",
+      emailVerified: true,
+      isAnonymous: false,
+    } as never);
+    const progressSpy = vi.spyOn(managedWorkflow, "getProgress").mockResolvedValue([
+      {
+        key: "mux",
+        kind: "activity",
+        label: "Build final video",
+        position: 8,
+        state: "completed",
+        progress: 1,
+      },
+    ] as never);
+
+    // Job is already ready, but playback still marks the queued item as processing.
+    const beforePromotion = await t.query(api.media.jobs.listRoomMedia, {
+      roomId,
+      queuedOnly: true,
+    });
+    expect(beforePromotion).toHaveLength(1);
+    expect(beforePromotion[0].state).toBe("ready");
+    expect(beforePromotion[0].steps).toEqual([
+      { kind: "mux", label: "Build final video", state: "completed", progress: 1 },
+    ]);
+    expect(progressSpy).toHaveBeenCalledTimes(1);
+
+    // Once playback promotes the queue item to ready, skip workflow step reads.
+    await t.run(async (ctx) => {
+      const playback = await ctx.db.get("roomPlayback", playbackId);
+      if (!playback || playback.state.kind !== "empty") throw new Error("Expected empty playback");
+      const item = playback.state.queue[0]!;
+      await ctx.db.patch("roomPlayback", playbackId, {
+        state: {
+          ...playback.state,
+          queue: [
+            {
+              key: item.key,
+              roomMedia: item.roomMedia,
+              addedBy: item.addedBy,
+              createdAt: item.createdAt,
+              kind: "ready" as const,
+              asset: claim.assetId,
+              title: "Slow Processing Song",
+              durationSeconds: 180,
+              finalArtifactId: finalVideo!,
+            },
+          ],
+        },
+      });
+    });
+
+    const afterPromotion = await t.query(api.media.jobs.listRoomMedia, {
+      roomId,
+      queuedOnly: true,
+    });
+    expect(afterPromotion).toHaveLength(1);
+    expect(afterPromotion[0].steps).toEqual([]);
+    expect(progressSpy).toHaveBeenCalledTimes(1);
   });
 });
