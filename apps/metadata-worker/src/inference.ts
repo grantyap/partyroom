@@ -35,7 +35,7 @@ export async function stopModelProcess(child: ChildProcess) {
   }
 }
 
-export async function withOllama<T>(operation: () => Promise<T>, signal: AbortSignal) {
+export async function startOllamaProcess(signal: AbortSignal): Promise<ChildProcess> {
   const binary = Bun.which("ollama");
   if (!binary) throw new Error("Ollama is required");
   signal.throwIfAborted();
@@ -67,24 +67,40 @@ export async function withOllama<T>(operation: () => Promise<T>, signal: AbortSi
   child.once("error", (error) => crashed.abort(error));
   child.once("exit", () => crashed.abort(new Error("Private Ollama exited unexpectedly")));
   const active = AbortSignal.any([signal, crashed.signal]);
+  try {
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      active.throwIfAborted();
+      try {
+        await ollama("/api/version", undefined, 1_000, active);
+        return child;
+      } catch {
+        active.throwIfAborted();
+        await Bun.sleep(100);
+      }
+    }
+    throw new Error("Private Ollama did not become ready");
+  } catch (error) {
+    await stopModelProcess(child);
+    throw error;
+  }
+}
+
+export async function ensureModelAvailable(signal: AbortSignal) {
+  const available = z
+    .object({ models: z.array(z.object({ name: z.string() })) })
+    .parse(await ollama("/api/tags", undefined, 8_000, signal));
+  if (!available.models.some(({ name }) => name === MODEL)) {
+    await ollama("/api/pull", { model: MODEL, stream: false }, 600_000, signal);
+  }
+}
+
+export async function withOllama<T>(operation: () => Promise<T>, signal: AbortSignal) {
+  const child = await startOllamaProcess(signal);
   const cancelled = () => {
     void stopModelProcess(child);
   };
   signal.addEventListener("abort", cancelled, { once: true });
   try {
-    let ready = false;
-    for (let attempt = 0; attempt < 150; attempt += 1) {
-      active.throwIfAborted();
-      try {
-        await ollama("/api/version", undefined, 1_000, active);
-        ready = true;
-        break;
-      } catch {
-        active.throwIfAborted();
-        await Bun.sleep(200);
-      }
-    }
-    if (!ready) throw new Error("Private Ollama did not become ready");
     return await operation();
   } finally {
     signal.removeEventListener("abort", cancelled);

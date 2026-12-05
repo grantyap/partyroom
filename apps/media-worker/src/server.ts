@@ -4,6 +4,7 @@ import { mediaActivities } from "@partyroom/media-activities";
 import {
   downloadActivity,
   extractAudioActivity,
+  ingestActivity,
   muxActivity,
   resolveActivity,
   type MediaActivityReporter,
@@ -24,6 +25,7 @@ function reporter(context: ActivityContext): MediaActivityReporter {
     },
     uploadArtifact: context.uploadArtifact,
     runProcess: context.runProcess,
+    signal: context.signal,
   };
 }
 
@@ -48,7 +50,7 @@ const worker = new ActivityWorker({
   token,
   workerId: process.env.ACTIVITY_WORKER_ID ?? "media-worker",
   taskQueue: "media",
-  maxConcurrentActivities: Number(process.env.MEDIA_WORKER_CONCURRENCY ?? 2),
+  maxConcurrentActivities: Number(process.env.MEDIA_WORKER_CONCURRENCY ?? 4),
   activities: [
     defineHandler(
       mediaActivities.resolve,
@@ -59,6 +61,13 @@ const worker = new ActivityWorker({
       async (context) =>
         await withDirectory(context, (directory) =>
           downloadActivity(context.info.attemptToken, reporter(context), directory),
+        ),
+    ),
+    defineHandler(
+      mediaActivities.ingest,
+      async (context) =>
+        await withDirectory(context, (directory) =>
+          ingestActivity(context.info.attemptToken, reporter(context), directory),
         ),
     ),
     defineHandler(
@@ -84,8 +93,11 @@ const server = Bun.serve({
   port,
   hostname: process.env.HOST ?? "0.0.0.0",
   fetch(request) {
-    if (request.method === "GET" && new URL(request.url).pathname === "/health")
+    const pathname = new URL(request.url).pathname;
+    if (request.method === "GET" && pathname === "/health")
       return Response.json(worker.health());
+    if (request.method === "POST" && pathname === "/wake")
+      return worker.handleWakeRequest(request);
     return new Response("Not found", { status: 404 });
   },
 });

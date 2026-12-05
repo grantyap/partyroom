@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import shutil
@@ -6,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException, Response
 from partyroom_activity_worker import ActivityContext, Worker, replace_url_origin
 
 from .activities_generated import (
@@ -68,7 +69,7 @@ async def download(
                     size += len(chunk)
                     if size > MAX_BYTES:
                         raise ValueError("Input exceeds MAX_MEDIA_BYTES")
-                    output.write(chunk)
+                    await asyncio.to_thread(output.write, chunk)
                     if on_progress is not None:
                         await on_progress(size, declared_size)
 
@@ -190,20 +191,22 @@ async def transcribe_activity(context: ActivityContext, activity: TranscribeInpu
         await context.report_progress(0.75, "Uploading timed lyric artifacts")
         if vtt_path.stat().st_size > MAX_BYTES or lyrics_path.stat().st_size > MAX_BYTES:
             raise ValueError("Output exceeds MAX_MEDIA_BYTES")
-        lyrics_artifact_id = await context.upload_artifact(
-            "lyricsArtifactId",
-            vtt_path,
-            "text/vtt",
-            on_progress=context.progress_reporter(
-                0.75, 0.875, "Uploading WebVTT lyrics"
+        lyrics_artifact_id, timed_lyrics_artifact_id = await asyncio.gather(
+            context.upload_artifact(
+                "lyricsArtifactId",
+                vtt_path,
+                "text/vtt",
+                on_progress=context.progress_reporter(
+                    0.75, 0.875, "Uploading WebVTT lyrics"
+                ),
             ),
-        )
-        timed_lyrics_artifact_id = await context.upload_artifact(
-            "timedLyricsArtifactId",
-            lyrics_path,
-            "application/json",
-            on_progress=context.progress_reporter(
-                0.875, 1, "Uploading timed lyric data"
+            context.upload_artifact(
+                "timedLyricsArtifactId",
+                lyrics_path,
+                "application/json",
+                on_progress=context.progress_reporter(
+                    0.875, 1, "Uploading timed lyric data"
+                ),
             ),
         )
         return TranscribeOutput(
@@ -286,3 +289,11 @@ async def health() -> dict[str, object]:
         "backend": LYRICS_BACKEND,
         "inferenceMode": "managed-process",
     }
+
+
+@app.post("/wake", status_code=204)
+async def wake(authorization: str | None = Header(default=None)) -> Response:
+    if not worker.verify_bearer_token(authorization):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    worker.wake()
+    return Response(status_code=204)

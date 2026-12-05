@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException, Response
 from partyroom_activity_worker import (
     ActivityContext,
     ManagedProcessResult,
@@ -50,7 +50,7 @@ async def download(
     url: str,
     destination: Path,
     on_progress: Callable[[int, int], Awaitable[None]] | None = None,
-) -> None:
+) -> Path:
     size = 0
     async with (
         httpx.AsyncClient(
@@ -59,6 +59,9 @@ async def download(
         client.stream("GET", artifact_url(url)) as response,
     ):
         response.raise_for_status()
+        content_type = response.headers.get("content-type", "").lower()
+        if "flac" in content_type and destination.suffix != ".flac":
+            destination = destination.with_suffix(".flac")
         total = int(response.headers.get("content-length", "0"))
         if total > MAX_BYTES:
             raise ValueError("Input exceeds MAX_MEDIA_BYTES")
@@ -69,9 +72,10 @@ async def download(
                 size += len(chunk)
                 if size > MAX_BYTES:
                     raise ValueError("Input exceeds MAX_MEDIA_BYTES")
-                output.write(chunk)
+                await asyncio.to_thread(output.write, chunk)
                 if on_progress is not None:
                     await on_progress(size, total)
+    return destination
 
 
 async def run_startup_process(*command: str) -> ManagedProcessResult:
@@ -100,7 +104,7 @@ async def separate_activity(
     try:
         await context.report_progress(0, "Downloading extracted audio")
         stage_started = time.perf_counter()
-        await download(
+        input_path = await download(
             activity.audio_url,
             input_path,
             context.progress_reporter(0, 0.01, "Downloading extracted audio"),
@@ -201,3 +205,11 @@ async def health() -> dict[str, object]:
         "separator": separator_runtime.diagnostics,
         "lastStageSeconds": dict(last_stage_seconds),
     }
+
+
+@app.post("/wake", status_code=204)
+async def wake(authorization: str | None = Header(default=None)) -> Response:
+    if not worker.verify_bearer_token(authorization):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    worker.wake()
+    return Response(status_code=204)

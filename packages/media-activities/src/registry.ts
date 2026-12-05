@@ -112,6 +112,20 @@ export const mediaActivities = {
     }),
     startToCloseTimeoutMs: 30 * minute,
   }),
+  ingest: activity({
+    name: "media.ingest",
+    version: 1,
+    queue: mediaQueues.media,
+    input: wire.object({ jobId: wire.string }),
+    output: wire.object({
+      videoArtifactId: wire.artifact("intermediate"),
+      audioArtifactId: wire.artifact("intermediate"),
+      duration: wire.number,
+      videoContentType: wire.string,
+      audioContentType: wire.string,
+    }),
+    startToCloseTimeoutMs: 30 * minute,
+  }),
   extractAudio: activity({
     name: "media.extractAudio",
     version: 2,
