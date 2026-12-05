@@ -52,6 +52,11 @@ export default defineSchema({
     revision: v.number(),
     queueRevision: v.number(),
   }).index("by_room", ["room"]),
+  roomOccupancy: defineTable({
+    room: v.id("rooms"),
+    occupied: v.boolean(),
+    presenceCheckAt: v.optional(v.number()),
+  }).index("by_room", ["room"]),
   migrationRuns: defineTable({
     migrationId: v.string(),
     phase: v.union(

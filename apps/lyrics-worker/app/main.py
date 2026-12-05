@@ -1,12 +1,14 @@
+import asyncio
 import json
 import os
 import shutil
 import sys
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException, Response
 from partyroom_activity_worker import ActivityContext, Worker, replace_url_origin
 
 from .activities_generated import (
@@ -18,6 +20,7 @@ from .activities_generated import (
     transcribe,
 )
 from .chunked import cleanup_stale_work, write_text_atomic
+from .inference_runtime import LyricsInferenceRuntime
 from .settings import positive_int_setting
 
 
@@ -42,6 +45,7 @@ worker = Worker(
     max_concurrent_activities=int(os.getenv("LYRICS_WORKER_CONCURRENCY", "2")),
     artifact_origin=ARTIFACT_ORIGIN,
 )
+inference_runtime = LyricsInferenceRuntime()
 
 
 async def download(
@@ -68,40 +72,56 @@ async def download(
                     size += len(chunk)
                     if size > MAX_BYTES:
                         raise ValueError("Input exceeds MAX_MEDIA_BYTES")
-                    output.write(chunk)
+                    await asyncio.to_thread(output.write, chunk)
                     if on_progress is not None:
                         await on_progress(size, declared_size)
+
+
+async def _report_transcription_event(
+    context: ActivityContext, progress: dict[str, object]
+) -> None:
+    stage = progress.get("stage")
+    if stage == "preprocessing":
+        await context.report_progress(0.25, "Preparing vocal audio")
+        return
+    if stage == "loadingModel":
+        await context.report_progress(0.375, f"Loading {ASR_MODEL}")
+        return
+    if stage == "transcribing":
+        await context.report_progress(
+            0.5, f"Transcribing and aligning with {ASR_MODEL}"
+        )
+        return
+    if stage == "writing":
+        await context.report_progress(0.75, "Writing timed lyric artifacts")
+        return
+    if "completed" in progress and "total" in progress:
+        completed = int(progress["completed"])  # type: ignore[arg-type]
+        total = int(progress["total"])  # type: ignore[arg-type]
+        await context.report_progress(
+            0.5 + 0.25 * completed / total,
+            f"Transcribed and aligned chunk {completed} of {total}",
+        )
 
 
 async def run_transcription(
     context: ActivityContext, input_path: Path, vtt_path: Path, lyrics_path: Path
 ) -> str | None:
+    if inference_runtime.keep_warm:
+        return await inference_runtime.transcribe(
+            input_path,
+            vtt_path,
+            lyrics_path,
+            lambda event: _report_transcription_event(context, event),
+        )
+
     result_path = lyrics_path.with_name("transcription-result.json")
 
     async def process_output(line: str) -> None:
         if not line.startswith(PROGRESS_PREFIX):
             return
-        progress = json.loads(line[len(PROGRESS_PREFIX) :])
-        stage = progress.get("stage")
-        if stage == "preprocessing":
-            await context.report_progress(0.25, "Preparing vocal audio")
-            return
-        if stage == "loadingModel":
-            await context.report_progress(0.375, f"Loading {ASR_MODEL}")
-            return
-        if stage == "transcribing":
-            await context.report_progress(
-                0.5, f"Transcribing and aligning with {ASR_MODEL}"
-            )
-            return
-        if stage == "writing":
-            await context.report_progress(0.75, "Writing timed lyric artifacts")
-            return
-        completed = int(progress["completed"])
-        total = int(progress["total"])
-        await context.report_progress(
-            0.5 + 0.25 * completed / total,
-            f"Transcribed and aligned chunk {completed} of {total}",
+        await _report_transcription_event(
+            context, json.loads(line[len(PROGRESS_PREFIX) :])
         )
 
     await context.run_process(
@@ -123,36 +143,51 @@ async def run_transcription(
     return json.loads(result_path.read_text(encoding="utf-8")).get("language")
 
 
+async def _report_alignment_event(
+    context: ActivityContext, progress: dict[str, object]
+) -> None:
+    stage = progress.get("stage")
+    if stage == "detectingLanguage":
+        await context.report_progress(0.25, "Detecting lyrics language")
+    elif stage == "loadingModel":
+        await context.report_progress(0.3, f"Loading {ALIGNER_MODEL}")
+    elif stage == "preprocessing":
+        await context.report_progress(0.4, "Preparing vocal audio")
+    elif stage == "aligning":
+        await context.report_progress(0.55, "Aligning lyric transcript")
+    elif stage == "alignedChunk":
+        completed = int(progress["completed"])  # type: ignore[arg-type]
+        total = int(progress["total"])  # type: ignore[arg-type]
+        await context.report_progress(
+            0.55 + 0.2 * completed / total,
+            f"Aligned lyric chunk {completed} of {total}",
+        )
+    elif stage == "writing":
+        await context.report_progress(0.75, "Writing word-timed lyrics")
+
+
 async def run_alignment(
     context: ActivityContext,
     input_path: Path,
     alignment_input_path: Path,
     lyrics_path: Path,
 ) -> str:
+    if inference_runtime.keep_warm:
+        return await inference_runtime.align(
+            input_path,
+            alignment_input_path,
+            lyrics_path,
+            lambda event: _report_alignment_event(context, event),
+        )
+
     result_path = lyrics_path.with_name("alignment-result.json")
 
     async def process_output(line: str) -> None:
         if not line.startswith(PROGRESS_PREFIX):
             return
-        progress = json.loads(line[len(PROGRESS_PREFIX) :])
-        stage = progress.get("stage")
-        if stage == "detectingLanguage":
-            await context.report_progress(0.25, "Detecting lyrics language")
-        elif stage == "loadingModel":
-            await context.report_progress(0.3, f"Loading {ALIGNER_MODEL}")
-        elif stage == "preprocessing":
-            await context.report_progress(0.4, "Preparing vocal audio")
-        elif stage == "aligning":
-            await context.report_progress(0.55, "Aligning lyric transcript")
-        elif stage == "alignedChunk":
-            completed = int(progress["completed"])
-            total = int(progress["total"])
-            await context.report_progress(
-                0.55 + 0.2 * completed / total,
-                f"Aligned lyric chunk {completed} of {total}",
-            )
-        elif stage == "writing":
-            await context.report_progress(0.75, "Writing word-timed lyrics")
+        await _report_alignment_event(
+            context, json.loads(line[len(PROGRESS_PREFIX) :])
+        )
 
     await context.run_process(
         sys.executable,
@@ -190,20 +225,22 @@ async def transcribe_activity(context: ActivityContext, activity: TranscribeInpu
         await context.report_progress(0.75, "Uploading timed lyric artifacts")
         if vtt_path.stat().st_size > MAX_BYTES or lyrics_path.stat().st_size > MAX_BYTES:
             raise ValueError("Output exceeds MAX_MEDIA_BYTES")
-        lyrics_artifact_id = await context.upload_artifact(
-            "lyricsArtifactId",
-            vtt_path,
-            "text/vtt",
-            on_progress=context.progress_reporter(
-                0.75, 0.875, "Uploading WebVTT lyrics"
+        lyrics_artifact_id, timed_lyrics_artifact_id = await asyncio.gather(
+            context.upload_artifact(
+                "lyricsArtifactId",
+                vtt_path,
+                "text/vtt",
+                on_progress=context.progress_reporter(
+                    0.75, 0.875, "Uploading WebVTT lyrics"
+                ),
             ),
-        )
-        timed_lyrics_artifact_id = await context.upload_artifact(
-            "timedLyricsArtifactId",
-            lyrics_path,
-            "application/json",
-            on_progress=context.progress_reporter(
-                0.875, 1, "Uploading timed lyric data"
+            context.upload_artifact(
+                "timedLyricsArtifactId",
+                lyrics_path,
+                "application/json",
+                on_progress=context.progress_reporter(
+                    0.875, 1, "Uploading timed lyric data"
+                ),
             ),
         )
         return TranscribeOutput(
@@ -271,8 +308,17 @@ async def align_lyrics_activity(
         shutil.rmtree(directory, ignore_errors=True)
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        async with worker.lifespan(app):
+            yield
+    finally:
+        await inference_runtime.stop()
+
+
 cleanup_stale_work(WORK_DIR)
-app = FastAPI(title="Partyroom lyrics worker", lifespan=worker.lifespan)
+app = FastAPI(title="Partyroom lyrics worker", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -284,5 +330,14 @@ async def health() -> dict[str, object]:
         "maxNewTokens": MAX_NEW_TOKENS,
         "chunkSeconds": CHUNK_SECONDS,
         "backend": LYRICS_BACKEND,
-        "inferenceMode": "managed-process",
+        "inferenceMode": "persistent" if inference_runtime.keep_warm else "managed-process",
+        "inference": inference_runtime.diagnostics,
     }
+
+
+@app.post("/wake", status_code=204)
+async def wake(authorization: str | None = Header(default=None)) -> Response:
+    if not worker.verify_bearer_token(authorization):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    worker.wake()
+    return Response(status_code=204)

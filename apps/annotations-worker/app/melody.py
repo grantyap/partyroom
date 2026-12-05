@@ -1,9 +1,28 @@
 import json
 import math
+import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+_SWIFT_F0_DETECTOR: Any = None
+
+
+def _get_swift_f0() -> Any:
+    global _SWIFT_F0_DETECTOR
+    if _SWIFT_F0_DETECTOR is None:
+        from swift_f0 import SwiftF0
+
+        raw_threads = os.getenv("ANNOTATIONS_F0_THREADS")
+        threads = int(raw_threads) if raw_threads and raw_threads.isdigit() else 1
+        _SWIFT_F0_DETECTOR = SwiftF0(threads=max(1, threads), spin=False)
+    return _SWIFT_F0_DETECTOR
+
+
+def melody_model_name() -> str:
+    backend = os.getenv("MELODY_BACKEND", "swift-f0").strip().lower()
+    return "librosa.pyin" if backend == "pyin" else "swift-f0"
 
 
 @dataclass(frozen=True)
@@ -72,7 +91,72 @@ def frames_to_notes(frames: list[PitchFrame], frame_duration: float) -> list[Not
     return notes
 
 
-def analyze_audio(
+def _analyze_with_swift_f0(
+    audio_path: Path,
+    *,
+    stage_changed: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    import soundfile as sf
+    import swift_f0
+
+    audio, sample_rate = sf.read(audio_path, dtype="float32", always_2d=True)
+    audio_duration = len(audio) / float(sample_rate) if sample_rate > 0 else 0.0
+    if stage_changed is not None:
+        stage_changed("decoded")
+
+    fmin_hz = 65.40639132514966  # C2
+    fmax_hz = 2093.004522404789  # C7
+    detector = _get_swift_f0()
+    result = detector.detect(audio, sample_rate, fmin=fmin_hz, fmax=fmax_hz)
+    if stage_changed is not None:
+        stage_changed("pitch")
+
+    voicing_threshold = float(os.getenv("SWIFT_F0_VOICING_THRESHOLD", "0.5"))
+    frame_duration = float(swift_f0.FRAME_PERIOD)
+    frames = [
+        PitchFrame(
+            time=float(timestamp),
+            frequency=float(freq) if conf >= voicing_threshold and freq > 0 else 0.0,
+            voiced=bool(conf >= voicing_threshold and freq > 0),
+            confidence=float(conf) if math.isfinite(float(conf)) else None,
+        )
+        for timestamp, freq, conf in zip(
+            result.timestamps, result.pitch_hz, result.confidence, strict=True
+        )
+    ]
+    notes = frames_to_notes(frames, frame_duration)
+    if stage_changed is not None:
+        stage_changed("notes")
+    bounded_notes = [
+        Note(
+            time=note.time,
+            duration=min(note.duration, max(0.0, audio_duration - note.time)),
+            midi=note.midi,
+            confidence=note.confidence,
+        )
+        for note in notes
+        if note.time < audio_duration
+    ]
+    return {
+        "schemaVersion": 1,
+        "provenance": {
+            "model": "swift-f0",
+            "version": getattr(swift_f0, "__version__", "unknown"),
+            "parameters": {
+                "sampleRate": int(swift_f0.SAMPLE_RATE),
+                "framePeriod": frame_duration,
+                "fmin": "C2",
+                "fmax": "C7",
+                "voicingThreshold": voicing_threshold,
+            },
+        },
+        "frameDuration": frame_duration,
+        "notes": [asdict(note) for note in bounded_notes],
+        "pitchContour": [asdict(frame) for frame in frames],
+    }
+
+
+def _analyze_with_pyin(
     audio_path: Path,
     *,
     hop_length: int = 512,
@@ -141,6 +225,19 @@ def analyze_audio(
     }
 
 
+def analyze_audio(
+    audio_path: Path,
+    *,
+    hop_length: int = 512,
+    stage_changed: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    if melody_model_name() == "librosa.pyin":
+        return _analyze_with_pyin(
+            audio_path, hop_length=hop_length, stage_changed=stage_changed
+        )
+    return _analyze_with_swift_f0(audio_path, stage_changed=stage_changed)
+
+
 def write_melody_analysis(
     audio_path: Path,
     output_path: Path,
@@ -150,8 +247,7 @@ def write_melody_analysis(
         json.dumps(
             analyze_audio(audio_path, stage_changed=stage_changed),
             ensure_ascii=False,
-            indent=2,
-            sort_keys=True,
+            separators=(",", ":"),
         )
         + "\n",
         encoding="utf-8",

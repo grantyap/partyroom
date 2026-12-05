@@ -78,10 +78,16 @@ const forwardedResponseHeaders = [
   "content-language",
 ] as const;
 
-const storageOrigin = new URL(PUBLIC_CONVEX_URL).origin;
+function resolveStorageOrigin() {
+  const configured =
+    process.env.INTERNAL_CONVEX_URL?.trim() ||
+    process.env.WORKER_CONVEX_CLOUD_ORIGIN?.trim() ||
+    PUBLIC_CONVEX_URL;
+  return new URL(configured).origin;
+}
 const headerTimeoutMs = 30_000;
 
-function isStorageUrl(url: URL) {
+function isStorageUrl(url: URL, storageOrigin: string) {
   try {
     return (
       url.origin === storageOrigin &&
@@ -106,9 +112,10 @@ const proxyStorage: RequestHandler = async ({ params, request, url, fetch }) => 
     error(404, "Media not found");
   }
 
-  const upstreamUrl = new URL(storagePath, PUBLIC_CONVEX_URL);
+  const storageOrigin = resolveStorageOrigin();
+  const upstreamUrl = new URL(storagePath, storageOrigin);
   upstreamUrl.search = url.search;
-  if (!isStorageUrl(upstreamUrl)) error(404, "Media not found");
+  if (!isStorageUrl(upstreamUrl, storageOrigin)) error(404, "Media not found");
 
   const requestHeaders = new Headers();
   // Keep byte lengths and ranges tied to the stored representation.
@@ -165,7 +172,7 @@ const proxyStorage: RequestHandler = async ({ params, request, url, fetch }) => 
     } catch {
       // Invalid locations are treated like redirects outside storage.
     }
-    if (!location || !isStorageUrl(location)) {
+    if (!location || !isStorageUrl(location, storageOrigin)) {
       await upstream.body?.cancel();
       console.error("Media storage returned an unsupported redirect");
       error(502, "Media storage returned an unsupported redirect");

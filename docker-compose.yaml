@@ -15,6 +15,7 @@ services:
       - "3000"
     environment:
       PORT: 3000
+      WORKER_CONVEX_CLOUD_ORIGIN: ${WORKER_CONVEX_CLOUD_ORIGIN:-http://backend:3210}
     depends_on:
       backend-deploy:
         condition: service_completed_successfully
@@ -79,6 +80,7 @@ services:
       S3_STORAGE_SNAPSHOT_IMPORTS_BUCKET:
       WORKER_CONVEX_CLOUD_ORIGIN: ${WORKER_CONVEX_CLOUD_ORIGIN:-http://backend:3210}
       WORKER_SIGNING_SECRET: ${WORKER_SIGNING_SECRET:?}
+      ACTIVITY_WORKER_WAKE_URLS: ${ACTIVITY_WORKER_WAKE_URLS:-media=http://media-worker:4100/wake,stems=http://stem-worker:4200/wake,lyrics=http://lyrics-worker:4300/wake,annotations=http://annotations-worker:4400/wake,metadata=http://metadata-worker:4500/wake}
 
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "2", "http://127.0.0.1:3210/version"]
@@ -165,7 +167,8 @@ services:
       ACTIVITY_WORKER_API_URL: ${ACTIVITY_WORKER_API_URL:-http://backend:3211/activities/workers/}
       ACTIVITY_WORKER_TOKEN: ${ACTIVITY_WORKER_TOKEN:?}
       MAX_MEDIA_DURATION_SECONDS: ${MAX_MEDIA_DURATION_SECONDS:-1200}
-      MEDIA_WORKER_CONCURRENCY: ${MEDIA_WORKER_CONCURRENCY:-1}
+      MEDIA_WORKER_CONCURRENCY: ${MEDIA_WORKER_CONCURRENCY:-4}
+      ACTIVITY_IDLE_POLL_MS: ${ACTIVITY_IDLE_POLL_MS:-5000}
     depends_on:
       backend-deploy:
         condition: service_completed_successfully
@@ -203,6 +206,9 @@ services:
       STEM_MDX_OVERLAP: ${STEM_MDX_OVERLAP:-0.1}
       STEM_WRITE_WORKERS: ${STEM_WRITE_WORKERS:-2}
       STEM_WORKER_CONCURRENCY: ${STEM_WORKER_CONCURRENCY:-1}
+      OMP_NUM_THREADS: ${STEM_CPU_THREADS:-2}
+      MKL_NUM_THREADS: ${STEM_CPU_THREADS:-2}
+      ACTIVITY_IDLE_POLL_MS: ${ACTIVITY_IDLE_POLL_MS:-5000}
     volumes:
       - stem_models:/models
     depends_on:
@@ -238,7 +244,11 @@ services:
       LYRICS_ASR_MODEL: ${LYRICS_ASR_MODEL:-Qwen/Qwen3-ASR-0.6B}
       LYRICS_CHUNK_SECONDS: ${LYRICS_CHUNK_SECONDS:-60}
       LYRICS_MAX_NEW_TOKENS: ${LYRICS_MAX_NEW_TOKENS:-1024}
-      LYRICS_WORKER_CONCURRENCY: ${LYRICS_WORKER_CONCURRENCY:-2}
+      LYRICS_WORKER_CONCURRENCY: ${LYRICS_WORKER_CONCURRENCY:-1}
+      LYRICS_KEEP_MODEL_WARM: ${LYRICS_KEEP_MODEL_WARM:-false}
+      OMP_NUM_THREADS: ${LYRICS_CPU_THREADS:-2}
+      MKL_NUM_THREADS: ${LYRICS_CPU_THREADS:-2}
+      ACTIVITY_IDLE_POLL_MS: ${ACTIVITY_IDLE_POLL_MS:-5000}
       MAX_MEDIA_BYTES: ${MAX_MEDIA_BYTES:-2147483648}
     volumes:
       - lyrics_models:/models
@@ -271,6 +281,8 @@ services:
       ACTIVITY_WORKER_API_URL: ${ACTIVITY_WORKER_API_URL:-http://backend:3211/activities/workers/}
       ACTIVITY_WORKER_TOKEN: ${ACTIVITY_WORKER_TOKEN:?}
       METADATA_DEVICE: cpu
+      METADATA_KEEP_MODEL_WARM: ${METADATA_KEEP_MODEL_WARM:-true}
+      ACTIVITY_IDLE_POLL_MS: ${ACTIVITY_IDLE_POLL_MS:-5000}
       # The backend's shared PORT must not override this worker's health port.
       METADATA_WORKER_PORT: "4500"
     volumes:
@@ -304,6 +316,9 @@ services:
     environment:
       PORT: 4400
       ANNOTATIONS_WORKER_CONCURRENCY: ${ANNOTATIONS_WORKER_CONCURRENCY:-1}
+      MELODY_BACKEND: ${MELODY_BACKEND:-swift-f0}
+      ANNOTATIONS_F0_THREADS: ${ANNOTATIONS_F0_THREADS:-1}
+      ACTIVITY_IDLE_POLL_MS: ${ACTIVITY_IDLE_POLL_MS:-5000}
       ACTIVITY_WORKER_API_URL: ${ACTIVITY_WORKER_API_URL:-http://backend:3211/activities/workers/}
       ACTIVITY_WORKER_TOKEN: ${ACTIVITY_WORKER_TOKEN:?}
       MAX_MEDIA_BYTES: ${MAX_MEDIA_BYTES:-2147483648}

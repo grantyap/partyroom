@@ -49,6 +49,15 @@ export const download = defineActivityInput({
   },
 });
 
+export const ingest = defineActivityInput({
+  activity: mediaActivities.ingest,
+  args: { jobId: v.id("mediaJobs") },
+  handler: async (ctx, { jobId, workflowId }) => {
+    await requireCurrentJob(ctx, jobId, workflowId, "ingest");
+    return { jobId };
+  },
+});
+
 export const extractAudio = defineActivityInput({
   activity: mediaActivities.extractAudio,
   args: { jobId: v.id("mediaJobs") },

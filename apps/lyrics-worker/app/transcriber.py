@@ -1,7 +1,11 @@
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from .aligner import AlignedWord, resolve_pytorch_device
+from .aligner import (
+    AlignedWord,
+    resolve_pytorch_attn_implementation,
+    resolve_pytorch_device,
+)
 
 
 @dataclass(frozen=True)
@@ -70,24 +74,49 @@ class PytorchTranscriber:
         aligner_model: str,
         max_new_tokens: int,
         device: str,
+        max_inference_batch_size: int | None = None,
     ) -> None:
+        import os
+
         from qwen_asr import Qwen3ASRModel
 
         resolved_device, dtype = resolve_pytorch_device(device)
-        self._model = Qwen3ASRModel.from_pretrained(
-            asr_model,
-            dtype=dtype,
-            device_map=resolved_device,
-            max_inference_batch_size=1,
-            max_new_tokens=max_new_tokens,
-            forced_aligner=aligner_model,
-            forced_aligner_kwargs={"dtype": dtype, "device_map": resolved_device},
-        )
+        if max_inference_batch_size is None:
+            env_batch = os.getenv("LYRICS_INFERENCE_BATCH_SIZE")
+            default_batch = 4 if str(resolved_device).startswith("cuda") else 1
+            batch_size = int(env_batch) if env_batch and env_batch.isdigit() else default_batch
+        else:
+            batch_size = max_inference_batch_size
+        self.batch_size = max(1, batch_size)
+        attn_impl = resolve_pytorch_attn_implementation(resolved_device)
+        aligner_kwargs: dict[str, Any] = {
+            "dtype": dtype,
+            "device_map": resolved_device,
+        }
+        model_kwargs: dict[str, Any] = {
+            "dtype": dtype,
+            "device_map": resolved_device,
+            "max_inference_batch_size": self.batch_size,
+            "max_new_tokens": max_new_tokens,
+            "forced_aligner": aligner_model,
+            "forced_aligner_kwargs": aligner_kwargs,
+        }
+        if attn_impl:
+            model_kwargs["attn_implementation"] = attn_impl
+            aligner_kwargs["attn_implementation"] = attn_impl
+        try:
+            self._model = Qwen3ASRModel.from_pretrained(asr_model, **model_kwargs)
+        except TypeError:
+            if "attn_implementation" not in model_kwargs:
+                raise
+            model_kwargs.pop("attn_implementation", None)
+            aligner_kwargs.pop("attn_implementation", None)
+            self._model = Qwen3ASRModel.from_pretrained(asr_model, **model_kwargs)
 
     def transcribe(
         self,
         *,
-        audio: tuple[Any, int],
+        audio: Any,
         language: str | None,
         return_time_stamps: bool,
     ) -> list[Any]:

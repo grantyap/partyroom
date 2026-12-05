@@ -3,7 +3,6 @@
 	import * as Popover from "#lib/components/ui/popover/index.js";
 	import { Progress } from "#lib/components/ui/progress/index.js";
 	import { Check, Circle, LoaderCircle, Timer, X } from "@lucide/svelte";
-	import { onMount } from "svelte";
 	import {
 		formatElapsed,
 		stageLabel,
@@ -20,6 +19,7 @@
 		steps: ReadonlyArray<MediaStep>;
 	} = $props();
 
+	let open = $state(false);
 	let currentTime = $state(Date.now());
 
 	const overallProgress = $derived.by(() => {
@@ -36,7 +36,9 @@
 			steps.find((step) => step.state === "queued"),
 	);
 
-	onMount(() => {
+	$effect(() => {
+		if (!open) return;
+		currentTime = Date.now();
 		const timer = window.setInterval(() => {
 			currentTime = Date.now();
 		}, 1_000);
@@ -53,7 +55,7 @@
 	}
 </script>
 
-<Popover.Root>
+<Popover.Root bind:open>
 	<Popover.Trigger
 		class={buttonVariants({ variant: "secondary", size: "xs" })}
 		aria-label={`View processing progress for ${title}`}

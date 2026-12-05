@@ -37,8 +37,10 @@ services:
               capabilities: [gpu]
     environment:
       STEM_BACKEND: audio-separator
-      STEM_KEEP_MODEL_WARM: "false"
-      ACTIVITY_PROCESS_LOCK_PATH: /resource-lock/model.lock
+      STEM_MDX_BATCH_SIZE: ${STEM_MDX_BATCH_SIZE:-8}
+      STEM_USE_AUTOCAST: ${STEM_USE_AUTOCAST:-true}
+      STEM_KEEP_MODEL_WARM: ${STEM_KEEP_MODEL_WARM:-false}
+      ACTIVITY_PROCESS_LOCK_PATH: ${ACTIVITY_PROCESS_LOCK_PATH:-/resource-lock/model.lock}
 
   lyrics-worker:
     cgroup_parent: ${ML_WORKER_CGROUP_PARENT:-}
@@ -56,7 +58,9 @@ services:
       CUDA_VISIBLE_DEVICES: ${LYRICS_CUDA_VISIBLE_DEVICES:-0}
       OMP_NUM_THREADS: ${LYRICS_CPU_THREADS:-2}
       MKL_NUM_THREADS: ${LYRICS_CPU_THREADS:-2}
-      ACTIVITY_PROCESS_LOCK_PATH: /resource-lock/model.lock
+      LYRICS_INFERENCE_BATCH_SIZE: ${LYRICS_INFERENCE_BATCH_SIZE:-4}
+      LYRICS_KEEP_MODEL_WARM: ${LYRICS_KEEP_MODEL_WARM:-false}
+      ACTIVITY_PROCESS_LOCK_PATH: ${ACTIVITY_PROCESS_LOCK_PATH:-/resource-lock/model.lock}
       LYRICS_WORKER_CONCURRENCY: ${LYRICS_WORKER_CONCURRENCY:-1}
     deploy:
       resources:

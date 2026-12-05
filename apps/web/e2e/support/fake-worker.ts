@@ -149,6 +149,26 @@ const workers = [
           contentType: "video/mp4",
         };
       }),
+      defineHandler(mediaActivities.ingest, async (context: ActivityContext) => {
+        const url = await fetchSourceUrl(context.info.attemptToken);
+        const spec = parseSource(url);
+        await context.reportProgress(0.5, "Downloading media");
+        if (spec.hold) {
+          await waitForRelease(spec.hold, context.signal);
+        }
+        await context.reportProgress(1, "Uploading media");
+        const [videoArtifactId, audioArtifactId] = await Promise.all([
+          context.uploadArtifact("videoArtifactId", new Uint8Array(videoBytes), "video/mp4"),
+          context.uploadArtifact("audioArtifactId", new Uint8Array(audioBytes), "audio/flac"),
+        ]);
+        return {
+          videoArtifactId,
+          audioArtifactId,
+          duration: spec.duration,
+          videoContentType: "video/mp4",
+          audioContentType: "audio/flac",
+        };
+      }),
       defineHandler(mediaActivities.extractAudio, async (context: ActivityContext) => {
         await context.reportProgress(0.5, "Extracting audio");
         const artifactId = await context.uploadArtifact(
