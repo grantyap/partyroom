@@ -121,6 +121,51 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         { activityType: string; input: any; workflowId: string },
         Name
       >;
+      getMany: FunctionReference<
+        "query",
+        "internal",
+        { activityIds: Array<string> },
+        Array<
+          null | {
+            activityId: string;
+            activityType: string;
+            activityVersion: number;
+            attempt: number;
+            attemptDeadline?: number;
+            cancelRequested: boolean;
+            completedAt?: number;
+            createdAt: number;
+            deliveryState?: "pending" | "delivered";
+            lastErrorMessage?: string;
+            lastErrorType?: string;
+            leaseExpiresAt?: number;
+            nextAttemptAt: number;
+            progress?: number;
+            progressMessage?: string;
+            protocolVersion: number;
+            result?:
+              | { kind: "success"; value: any }
+              | { errorMessage: string; errorType: string; kind: "failed" }
+              | { kind: "canceled" };
+            scheduleDeadline: number;
+            startedAt?: number;
+            state: "scheduled" | "running" | "completed" | "failed" | "canceled";
+            taskQueue: string;
+          }
+        >,
+        Name
+      >;
+      queueSignal: FunctionReference<
+        "query",
+        "internal",
+        { taskQueue: string },
+        {
+          firstActivityId: null | string;
+          hasScheduled: boolean;
+          nextAttemptAt: null | number;
+        },
+        Name
+      >;
       renew: FunctionReference<
         "mutation",
         "internal",
@@ -166,6 +211,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           scheduleToCloseTimeoutMs: number;
           startToCloseTimeoutMs: number;
           taskQueue: string;
+          wakeHandle?: string;
         },
         string,
         Name

@@ -202,6 +202,12 @@ export class ActivityManager {
       "internal",
       ActivityWorkflowCompletionArgs
     >,
+    private readonly onSchedule?: FunctionReference<
+      "action",
+      "internal",
+      { taskQueue: string },
+      null
+    >,
   ) {}
 
   async schedule<Definition extends ActivityDefinition, Context = unknown>(
@@ -238,6 +244,9 @@ export class ActivityManager {
         ...(domainCompletion ? { completion: domainCompletion } : {}),
       },
     };
+    const wakeHandle = this.onSchedule
+      ? ((await createFunctionHandle(this.onSchedule)) as FunctionHandle<"action">)
+      : undefined;
     const activityId = await ctx.runMutation(this.component.activities.schedule, {
       activityType: definition.name,
       activityVersion: definition.version,
@@ -254,6 +263,7 @@ export class ActivityManager {
       retryPolicy: definition.retryPolicy,
       startToCloseTimeoutMs: definition.startToCloseTimeoutMs,
       scheduleToCloseTimeoutMs: definition.scheduleToCloseTimeoutMs,
+      ...(wakeHandle ? { wakeHandle } : {}),
     });
     return activityId as ActivityId;
   }

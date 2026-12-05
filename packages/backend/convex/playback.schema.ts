@@ -58,20 +58,20 @@ export const roomPlaybackState = v.union(
   v.object({
     kind: v.literal("occupiedWaiting"),
     occupancyGeneration: v.number(),
-    presenceCheckAt: v.number(),
+    presenceCheckAt: v.optional(v.number()),
     queue: v.array(nonReadyQueueItem),
   }),
   v.object({
     kind: v.literal("occupiedPlaying"),
     occupancyGeneration: v.number(),
-    presenceCheckAt: v.number(),
+    presenceCheckAt: v.optional(v.number()),
     ...currentTransport,
     queue: v.array(queueItem),
   }),
   v.object({
     kind: v.literal("occupiedPaused"),
     occupancyGeneration: v.number(),
-    presenceCheckAt: v.number(),
+    presenceCheckAt: v.optional(v.number()),
     ...currentTransport,
     reason: v.union(v.literal("user"), v.literal("room_empty")),
     queue: v.array(queueItem),
