@@ -9,6 +9,7 @@ const workflow = new WorkflowManager(components.workflow, {
 export const activities: ActivityManager = new ActivityManager(
   components.activities,
   internal.activities.activityCompletion.onComplete,
+  internal.activities.activityCompletion.notifyQueue,
 );
 
 export const managedWorkflow: ManagedWorkflowManager = new ManagedWorkflowManager(
