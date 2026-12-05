@@ -39,6 +39,10 @@ export class MediaAudioOutput {
     instrumentalUrl: string,
     alignmentToleranceSeconds = 0.025,
     initialSemitones = 0,
+    options?: {
+      predecodedBuffer?: AudioBuffer;
+      onBufferDecoded?: (buffer: AudioBuffer) => void;
+    },
   ) {
     if (this.unavailableReason) return;
     try {
@@ -48,6 +52,7 @@ export class MediaAudioOutput {
         instrumentalUrl,
         alignmentToleranceSeconds,
         initialSemitones,
+        options,
       );
     } catch (cause) {
       console.warn("Stem playback unavailable", cause);
@@ -61,6 +66,10 @@ export class MediaAudioOutput {
     instrumentalUrl: string,
     readonly alignmentToleranceSeconds: number,
     initialSemitones = 0,
+    options?: {
+      predecodedBuffer?: AudioBuffer;
+      onBufferDecoded?: (buffer: AudioBuffer) => void;
+    },
   ) {
     if (!Number.isInteger(initialSemitones) || initialSemitones < -6 || initialSemitones > 6)
       throw new Error("Transposition must be a whole number from -6 to 6 semitones");
@@ -80,7 +89,7 @@ export class MediaAudioOutput {
     this.#timer = setInterval(this.#refresh, 250);
     this.#volume();
     void this.#context.resume().catch(() => {});
-    void this.#load(instrumentalUrl);
+    void this.#load(instrumentalUrl, options);
   }
 
   get ready() {
@@ -122,14 +131,24 @@ export class MediaAudioOutput {
     this.#volume();
   }
 
-  async #load(url: string) {
+  async #load(
+    url: string,
+    options?: {
+      predecodedBuffer?: AudioBuffer;
+      onBufferDecoded?: (buffer: AudioBuffer) => void;
+    },
+  ) {
     try {
       const [buffer, nodeType] = await Promise.all([
-        fetch(url, { signal: this.#abort.signal }).then(async (response) => {
-          if (!response.ok) throw new Error(`Instrumental download failed: ${response.status}`);
-          // ponytail: keep one decoded stem; use streaming if long songs exceed mobile memory.
-          return await this.#context.decodeAudioData(await response.arrayBuffer());
-        }),
+        options?.predecodedBuffer
+          ? Promise.resolve(options.predecodedBuffer)
+          : fetch(url, { signal: this.#abort.signal }).then(async (response) => {
+              if (!response.ok) throw new Error(`Instrumental download failed: ${response.status}`);
+              // ponytail: keep one decoded stem; use streaming if long songs exceed mobile memory.
+              const decoded = await this.#context.decodeAudioData(await response.arrayBuffer());
+              options?.onBufferDecoded?.(decoded);
+              return decoded;
+            }),
         import("@soundtouchjs/audio-worklet").then(async ({ SoundTouchNode }) => {
           await SoundTouchNode.register(this.#context, processorUrl);
           return SoundTouchNode;
