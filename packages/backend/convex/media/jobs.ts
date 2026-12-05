@@ -72,7 +72,11 @@ export const getEncryptedSource = internalQuery({
   returns: v.object({ encryptedSource: v.string(), sourceIv: v.string() }),
   handler: async (ctx, args) => {
     const attempt = await ctx.runQuery(components.activities.activities.getAttemptInput, args);
-    if (attempt.activityType !== "media.resolve" && attempt.activityType !== "media.download")
+    if (
+      attempt.activityType !== "media.resolve" &&
+      attempt.activityType !== "media.download" &&
+      attempt.activityType !== "media.ingest"
+    )
       throw new Error("Activity cannot read media sources");
     const jobId = ctx.db.normalizeId("mediaJobs", attempt.input.jobId);
     if (!jobId) throw new Error("Invalid source job");
@@ -114,7 +118,7 @@ export const request = internalMutation({
       const workflowId = await managedWorkflow.start(
         ctx,
         result.workflowVersion === 2
-          ? internal.media.pipeline.mediaPipelineV3
+          ? internal.media.pipeline.mediaPipelineV4
           : internal.media.pipeline.mediaPipeline,
         { jobId: result.jobId },
         {
@@ -180,7 +184,7 @@ export const reprocess = mutation({
     const workflowId = await managedWorkflow.start(
       ctx,
       job.workflowVersion === 2
-        ? internal.media.pipeline.mediaPipelineV3
+        ? internal.media.pipeline.mediaPipelineV4
         : internal.media.pipeline.mediaPipeline,
       { jobId },
       {
@@ -209,7 +213,7 @@ export const releaseQueuedV2 = internalMutation({
     await ctx.db.patch(jobId, { workflowVersion: 2 });
     const workflowId = await managedWorkflow.start(
       ctx,
-      internal.media.pipeline.mediaPipelineV3,
+      internal.media.pipeline.mediaPipelineV4,
       { jobId },
       {
         onComplete: internal.media.pipeline.onPipelineComplete,
@@ -537,21 +541,53 @@ export const listRoomMedia = query({
                 .take(20)
             : [];
         const enrichment = asset ? await getMediaEnrichment(ctx, asset._id) : null;
-        const managedSteps = await workflowProgressSteps(
-          ctx,
-          queuedOnly ? [job?.workflowId] : [job?.workflowId, enrichment?.workflowId],
-        );
-        const annotationsUrl =
+        // Queued items that are already ready do not render per-step progress, so
+        // skip loading workflow journals and activity rows for them.
+        const needsSteps =
+          !queuedOnly || (job?.state !== "ready" && job?.state !== "failed");
+        const [
+          managedSteps,
+          sourceUrl,
+          instrumentalUrl,
+          finalUrl,
+          annotationsUrl,
+          midiUrl,
+          musicXmlUrl,
+          lyrics,
+        ] = await Promise.all([
+          needsSteps
+            ? workflowProgressSteps(
+                ctx,
+                queuedOnly ? [job?.workflowId] : [job?.workflowId, enrichment?.workflowId],
+              )
+            : Promise.resolve([]),
           asset && includeFullMedia
-            ? await mediaArtifactUrl(ctx, asset.annotationsArtifactId)
-            : null;
-        const lyrics = (
-          await Promise.all(
+            ? mediaArtifactUrl(ctx, asset.sourceArtifactId)
+            : Promise.resolve(null),
+          asset && includeFullMedia
+            ? mediaArtifactUrl(ctx, asset.instrumentalArtifactId)
+            : Promise.resolve(null),
+          asset && includeFullMedia
+            ? mediaArtifactUrl(ctx, asset.finalArtifactId)
+            : Promise.resolve(null),
+          asset && includeFullMedia
+            ? mediaArtifactUrl(ctx, asset.annotationsArtifactId)
+            : Promise.resolve(null),
+          asset && includeFullMedia
+            ? mediaArtifactUrl(ctx, asset.midiArtifactId)
+            : Promise.resolve(null),
+          asset && includeFullMedia
+            ? mediaArtifactUrl(ctx, asset.musicXmlArtifactId)
+            : Promise.resolve(null),
+          Promise.all(
             lyricTracks.map(async (track) => {
               if (track.state !== "ready") return null;
-              const timedUrl = track.observations?.length
-                ? null
-                : await mediaArtifactUrl(ctx, track.timedArtifactId);
+              const [timedUrl, captionsUrl] = await Promise.all([
+                track.observations?.length
+                  ? Promise.resolve(null)
+                  : mediaArtifactUrl(ctx, track.timedArtifactId),
+                mediaArtifactUrl(ctx, track.textArtifactId),
+              ]);
               if (!track.observations?.length && !timedUrl) return null;
               return {
                 id: track.source,
@@ -561,7 +597,7 @@ export const listRoomMedia = query({
                 content: track.observations?.length
                   ? { kind: "inline" as const, observations: track.observations }
                   : { kind: "url" as const, url: timedUrl! },
-                captionsUrl: await mediaArtifactUrl(ctx, track.textArtifactId),
+                captionsUrl,
                 title:
                   [track.metadata?.trackName, track.metadata?.artistName]
                     .filter(Boolean)
@@ -569,8 +605,8 @@ export const listRoomMedia = query({
                   (track.source === "generated" ? "Automatically generated lyrics" : track.label),
               };
             }),
-          )
-        ).filter((track) => track !== null);
+          ).then((tracks) => tracks.filter((track) => track !== null)),
+        ]);
         return {
           _id: association._id,
           selectedLyricsId: association.selectedLyricsId,
@@ -582,22 +618,13 @@ export const listRoomMedia = query({
           title: asset?.title,
           duration: asset?.duration,
           errorMessage: job?.errorMessage,
-          sourceUrl:
-            asset && includeFullMedia ? await mediaArtifactUrl(ctx, asset.sourceArtifactId) : null,
-          instrumentalUrl:
-            asset && includeFullMedia
-              ? await mediaArtifactUrl(ctx, asset.instrumentalArtifactId)
-              : null,
-          finalUrl:
-            asset && includeFullMedia ? await mediaArtifactUrl(ctx, asset.finalArtifactId) : null,
+          sourceUrl,
+          instrumentalUrl,
+          finalUrl,
           lyrics,
           annotationsUrl,
-          midiUrl:
-            asset && includeFullMedia ? await mediaArtifactUrl(ctx, asset.midiArtifactId) : null,
-          musicXmlUrl:
-            asset && includeFullMedia
-              ? await mediaArtifactUrl(ctx, asset.musicXmlArtifactId)
-              : null,
+          midiUrl,
+          musicXmlUrl,
           annotationsState: asset?.annotationsState ?? "failed",
           annotationsError: asset?.annotationsError,
           createdAt: association.createdAt,

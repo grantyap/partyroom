@@ -41,6 +41,7 @@ const scheduleArgs = {
   retryPolicy,
   startToCloseTimeoutMs: v.number(),
   scheduleToCloseTimeoutMs: v.number(),
+  wakeHandle: v.optional(v.string()),
 };
 
 function requirePositiveInteger(name: string, value: number) {
@@ -158,6 +159,13 @@ export const schedule = mutation({
       updatedAt: now,
     });
     await ctx.scheduler.runAt(scheduleDeadline, internal.activities.watchdog, { activityId });
+    if (args.wakeHandle) {
+      await ctx.scheduler.runAfter(
+        0,
+        args.wakeHandle as FunctionHandle<"action", { taskQueue: string }, null>,
+        { taskQueue: args.taskQueue },
+      );
+    }
     return activityId;
   },
 });
@@ -700,65 +708,101 @@ export const deleteTerminal = internalMutation({
   },
 });
 
+const activitySnapshot = v.object({
+  activityId: v.id("activities"),
+  protocolVersion: v.number(),
+  activityType: v.string(),
+  activityVersion: v.number(),
+  taskQueue: v.string(),
+  state: v.union(
+    v.literal("scheduled"),
+    v.literal("running"),
+    v.literal("completed"),
+    v.literal("failed"),
+    v.literal("canceled"),
+  ),
+  attempt: v.number(),
+  nextAttemptAt: v.number(),
+  scheduleDeadline: v.number(),
+  leaseExpiresAt: v.optional(v.number()),
+  attemptDeadline: v.optional(v.number()),
+  cancelRequested: v.boolean(),
+  progress: v.optional(v.number()),
+  progressMessage: v.optional(v.string()),
+  result: v.optional(completionResult),
+  lastErrorType: v.optional(v.string()),
+  lastErrorMessage: v.optional(v.string()),
+  deliveryState: v.optional(v.union(v.literal("pending"), v.literal("delivered"))),
+  createdAt: v.number(),
+  startedAt: v.optional(v.number()),
+  completedAt: v.optional(v.number()),
+});
+
+function toActivitySnapshot(activity: Activity) {
+  return {
+    activityId: activity._id,
+    protocolVersion: activity.protocolVersion,
+    activityType: activity.activityType,
+    activityVersion: activity.activityVersion,
+    taskQueue: activity.taskQueue,
+    state: activity.state,
+    attempt: activity.attempt,
+    nextAttemptAt: activity.nextAttemptAt,
+    scheduleDeadline: activity.scheduleDeadline,
+    leaseExpiresAt: activity.leaseExpiresAt ?? undefined,
+    attemptDeadline: activity.attemptDeadline ?? undefined,
+    cancelRequested: !!activity.cancelRequested,
+    progress: activity.progress,
+    progressMessage: activity.progressMessage,
+    result: activity.result ?? undefined,
+    lastErrorType: activity.lastErrorType,
+    lastErrorMessage: activity.lastErrorMessage,
+    deliveryState: activity.deliveryState,
+    createdAt: activity.createdAt,
+    startedAt: activity.startedAt,
+    completedAt: activity.completedAt,
+  };
+}
+
 export const get = query({
   args: { activityId: v.id("activities") },
-  returns: v.union(
-    v.null(),
-    v.object({
-      activityId: v.id("activities"),
-      protocolVersion: v.number(),
-      activityType: v.string(),
-      activityVersion: v.number(),
-      taskQueue: v.string(),
-      state: v.union(
-        v.literal("scheduled"),
-        v.literal("running"),
-        v.literal("completed"),
-        v.literal("failed"),
-        v.literal("canceled"),
-      ),
-      attempt: v.number(),
-      nextAttemptAt: v.number(),
-      scheduleDeadline: v.number(),
-      leaseExpiresAt: v.optional(v.number()),
-      attemptDeadline: v.optional(v.number()),
-      cancelRequested: v.boolean(),
-      progress: v.optional(v.number()),
-      progressMessage: v.optional(v.string()),
-      result: v.optional(completionResult),
-      lastErrorType: v.optional(v.string()),
-      lastErrorMessage: v.optional(v.string()),
-      deliveryState: v.optional(v.union(v.literal("pending"), v.literal("delivered"))),
-      createdAt: v.number(),
-      startedAt: v.optional(v.number()),
-      completedAt: v.optional(v.number()),
-    }),
-  ),
+  returns: v.union(v.null(), activitySnapshot),
   handler: async (ctx, { activityId }) => {
     const activity = await ctx.db.get(activityId);
-    if (!activity) return null;
+    return activity ? toActivitySnapshot(activity) : null;
+  },
+});
+
+export const getMany = query({
+  args: { activityIds: v.array(v.id("activities")) },
+  returns: v.array(v.union(v.null(), activitySnapshot)),
+  handler: async (ctx, { activityIds }) => {
+    const rows = await Promise.all(activityIds.map((activityId) => ctx.db.get(activityId)));
+    return rows.map((activity) => (activity ? toActivitySnapshot(activity) : null));
+  },
+});
+
+export const queueSignal = query({
+  args: { taskQueue: v.string() },
+  returns: v.object({
+    hasScheduled: v.boolean(),
+    nextAttemptAt: v.union(v.number(), v.null()),
+    firstActivityId: v.union(v.id("activities"), v.null()),
+  }),
+  handler: async (ctx, { taskQueue }) => {
+    const first = await ctx.db
+      .query("activities")
+      .withIndex("by_queue_state_available", (q) =>
+        q.eq("taskQueue", taskQueue).eq("state", "scheduled"),
+      )
+      .first();
+    if (!first) {
+      return { hasScheduled: false, nextAttemptAt: null, firstActivityId: null };
+    }
     return {
-      activityId: activity._id,
-      protocolVersion: activity.protocolVersion,
-      activityType: activity.activityType,
-      activityVersion: activity.activityVersion,
-      taskQueue: activity.taskQueue,
-      state: activity.state,
-      attempt: activity.attempt,
-      nextAttemptAt: activity.nextAttemptAt,
-      scheduleDeadline: activity.scheduleDeadline,
-      leaseExpiresAt: activity.leaseExpiresAt ?? undefined,
-      attemptDeadline: activity.attemptDeadline ?? undefined,
-      cancelRequested: !!activity.cancelRequested,
-      progress: activity.progress,
-      progressMessage: activity.progressMessage,
-      result: activity.result ?? undefined,
-      lastErrorType: activity.lastErrorType,
-      lastErrorMessage: activity.lastErrorMessage,
-      deliveryState: activity.deliveryState,
-      createdAt: activity.createdAt,
-      startedAt: activity.startedAt,
-      completedAt: activity.completedAt,
+      hasScheduled: true,
+      nextAttemptAt: first.nextAttemptAt,
+      firstActivityId: first._id,
     };
   },
 });

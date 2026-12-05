@@ -299,13 +299,17 @@ function readyQueueItemForClient(item: ReadyItem, addedBy: AddedBy) {
 }
 
 async function currentQueueItemForClient(ctx: QueryCtx, item: ReadyItem, addedBy: AddedBy) {
-  const asset = await ctx.db.get("mediaAssets", item.asset);
+  const [asset, finalUrl] = await Promise.all([
+    ctx.db.get("mediaAssets", item.asset),
+    artifactUrl(ctx, item.finalArtifactId),
+  ]);
+  const instrumentalUrl = asset?.instrumentalArtifactId
+    ? await artifactUrl(ctx, asset.instrumentalArtifactId)
+    : null;
   return {
     ...readyQueueItemForClient(item, addedBy),
-    finalUrl: await artifactUrl(ctx, item.finalArtifactId),
-    instrumentalUrl: asset?.instrumentalArtifactId
-      ? await artifactUrl(ctx, asset.instrumentalArtifactId)
-      : null,
+    finalUrl,
+    instrumentalUrl,
   };
 }
 
@@ -697,11 +701,30 @@ export const setLyrics = mutation({
   },
 });
 
+async function upsertRoomOccupancy(
+  ctx: MutationCtx,
+  roomId: Id<"rooms">,
+  patch: { occupied: boolean; presenceCheckAt?: number },
+) {
+  const existing = await ctx.db
+    .query("roomOccupancy")
+    .withIndex("by_room", (q) => q.eq("room", roomId))
+    .unique();
+  if (existing) {
+    await ctx.db.patch("roomOccupancy", existing._id, patch);
+  } else {
+    await ctx.db.insert("roomOccupancy", { room: roomId, ...patch });
+  }
+}
+
 async function schedulePresenceCheck(ctx: MutationCtx, playback: Doc<"roomPlayback">) {
   const checkAt = Date.now() + PRESENCE_CHECK_INTERVAL_MS;
   if (playback.state.kind === "empty") return;
-  await ctx.db.patch("roomPlayback", playback._id, {
-    state: { ...playback.state, presenceCheckAt: checkAt },
+  // Store presenceCheckAt in roomOccupancy rather than patching roomPlayback so
+  // 30-second occupancy ticks do not invalidate playback.get and listRoomMedia.
+  await upsertRoomOccupancy(ctx, playback.room, {
+    occupied: true,
+    presenceCheckAt: checkAt,
   });
   await ctx.scheduler.runAfter(PRESENCE_CHECK_INTERVAL_MS, internal.playback.checkPresence, {
     roomId: playback.room,
@@ -710,8 +733,20 @@ async function schedulePresenceCheck(ctx: MutationCtx, playback: Doc<"roomPlayba
 }
 
 export async function markRoomOccupied(ctx: MutationCtx, roomId: Id<"rooms">) {
+  const occupancy = await ctx.db
+    .query("roomOccupancy")
+    .withIndex("by_room", (q) => q.eq("room", roomId))
+    .unique();
+  if (occupancy?.occupied) return;
+
   const playback = await playbackForRoom(ctx, roomId);
-  if (playback.state.kind !== "empty") return;
+  if (playback.state.kind !== "empty") {
+    await upsertRoomOccupancy(ctx, roomId, {
+      occupied: true,
+      presenceCheckAt: playback.state.presenceCheckAt,
+    });
+    return;
+  }
   const now = Date.now();
   const checkAt = now + PRESENCE_CHECK_INTERVAL_MS;
   const generation = playback.state.occupancyGeneration + 1;
@@ -721,7 +756,6 @@ export async function markRoomOccupied(ctx: MutationCtx, roomId: Id<"rooms">) {
     state = {
       kind: "occupiedPlaying",
       occupancyGeneration: generation,
-      presenceCheckAt: checkAt,
       current: transport.current,
       anchorPositionMs: transport.anchorPositionMs,
       anchorUpdatedAt: transport.anchorUpdatedAt,
@@ -731,7 +765,6 @@ export async function markRoomOccupied(ctx: MutationCtx, roomId: Id<"rooms">) {
     state = {
       kind: "occupiedPaused",
       occupancyGeneration: generation,
-      presenceCheckAt: checkAt,
       current: transport.current,
       anchorPositionMs: transport.anchorPositionMs,
       anchorUpdatedAt: transport.anchorUpdatedAt,
@@ -742,14 +775,16 @@ export async function markRoomOccupied(ctx: MutationCtx, roomId: Id<"rooms">) {
     const waiting = {
       kind: "occupiedWaiting",
       occupancyGeneration: generation,
-      presenceCheckAt: checkAt,
       queue: [],
     } as Extract<PlaybackState, { kind: "occupiedWaiting" }>;
     state = promoteReadyFromOccupiedQueue(waiting, queue, now);
   }
   const revision =
     playback.revision + (currentItem(state)?.key !== currentItem(playback.state)?.key ? 1 : 0);
-  await ctx.db.patch("roomPlayback", playback._id, { state, revision });
+  await Promise.all([
+    ctx.db.patch("roomPlayback", playback._id, { state, revision }),
+    upsertRoomOccupancy(ctx, roomId, { occupied: true, presenceCheckAt: checkAt }),
+  ]);
   await ctx.scheduler.runAfter(PRESENCE_CHECK_INTERVAL_MS, internal.playback.checkPresence, {
     roomId,
     checkAt,
@@ -787,7 +822,10 @@ async function markRoomEmpty(ctx: MutationCtx, playback: Doc<"roomPlayback">) {
     transport,
     queue: queueItems(playback.state),
   };
-  await ctx.db.patch("roomPlayback", playback._id, { state });
+  await Promise.all([
+    ctx.db.patch("roomPlayback", playback._id, { state }),
+    upsertRoomOccupancy(ctx, playback.room, { occupied: false, presenceCheckAt: undefined }),
+  ]);
   await Promise.all([
     ctx.scheduler.runAfter(EMPTY_PAUSE_GRACE_MS, internal.playback.pauseIfEmpty, {
       roomId: playback.room,
@@ -829,8 +867,17 @@ export const checkPresence = internalMutation({
   args: { roomId: v.id("rooms"), checkAt: v.number() },
   returns: v.null(),
   handler: async (ctx, { roomId, checkAt }) => {
-    const playback = await playbackForRoom(ctx, roomId);
-    if (playback.state.kind === "empty" || playback.state.presenceCheckAt !== checkAt) return null;
+    const [playback, occupancy] = await Promise.all([
+      playbackForRoom(ctx, roomId),
+      ctx.db
+        .query("roomOccupancy")
+        .withIndex("by_room", (q) => q.eq("room", roomId))
+        .unique(),
+    ]);
+    const expectedCheckAt =
+      occupancy?.presenceCheckAt ??
+      (playback.state.kind === "empty" ? undefined : playback.state.presenceCheckAt);
+    if (playback.state.kind === "empty" || expectedCheckAt !== checkAt) return null;
     const online = await presence.listRoom(ctx, roomId, true, 1);
     if (online.length === 0) await markRoomEmpty(ctx, playback);
     else await schedulePresenceCheck(ctx, playback);
@@ -910,6 +957,11 @@ export const deleteIfEmpty = internalMutation({
       });
       return null;
     }
+    const occupancy = await ctx.db
+      .query("roomOccupancy")
+      .withIndex("by_room", (q) => q.eq("room", roomId))
+      .unique();
+    if (occupancy) await ctx.db.delete("roomOccupancy", occupancy._id);
     await ctx.db.delete("roomPlayback", playback._id);
     await ctx.db.delete("rooms", roomId);
     await presence.removeRoom(ctx, roomId);

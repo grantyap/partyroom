@@ -825,36 +825,51 @@ export class ManagedWorkflowManager {
       | Pick<GenericQueryCtx<GenericDataModel>, "runQuery">,
     workflowId: WorkflowId,
   ) {
-    const definitions = await ctx.runQuery(this.component.workflowSteps.list, { workflowId });
-    const journal = [] as Awaited<ReturnType<WorkflowManager["listSteps"]>>["page"];
-    let cursor: string | null = null;
-    do {
+    const [definitions, status, firstPage] = await Promise.all([
+      ctx.runQuery(this.component.workflowSteps.list, { workflowId }),
+      this.workflows.status(ctx, workflowId),
+      this.workflows.listSteps(ctx, workflowId, {
+        paginationOpts: { cursor: null, numItems: 100 },
+      }),
+    ]);
+    const journal = [...firstPage.page];
+    let cursor: string | null = firstPage.isDone ? null : firstPage.continueCursor;
+    while (cursor) {
       const page = await this.workflows.listSteps(ctx, workflowId, {
         paginationOpts: { cursor, numItems: 100 },
       });
       journal.push(...page.page);
       cursor = page.isDone ? null : page.continueCursor;
-    } while (cursor);
-    const status = await this.workflows.status(ctx, workflowId);
-    return await Promise.all(
-      definitions
-        .sort((a, b) => a.position - b.position)
-        .map(async (definition) => {
-          const { key } = definition;
-          const entries = journal.filter(
-            (entry) => entry.name === key || entry.name.startsWith(`${key}:`),
-          );
-          const schedule = entries.find((entry) => entry.name === `${key}:schedule`);
-          const activityId =
-            schedule?.runResult?.kind === "success"
-              ? (schedule.runResult.returnValue as string)
-              : undefined;
-          const activity = activityId
-            ? await ctx.runQuery(this.component.activities.get, { activityId })
-            : null;
-          const event = activityId
-            ? journal.find((entry) => entry.kind === "event" && entry.name === activityId)
-            : undefined;
+    }
+    const sortedDefinitions = [...definitions].sort((a, b) => a.position - b.position);
+    const stepSummaries = sortedDefinitions.map((definition) => {
+      const { key } = definition;
+      const entries = journal.filter(
+        (entry) => entry.name === key || entry.name.startsWith(`${key}:`),
+      );
+      const schedule = entries.find((entry) => entry.name === `${key}:schedule`);
+      const activityId =
+        schedule?.runResult?.kind === "success"
+          ? (schedule.runResult.returnValue as string)
+          : undefined;
+      return { definition, entries, activityId };
+    });
+    const activityIds = stepSummaries
+      .map(({ activityId }) => activityId)
+      .filter((id): id is string => id !== undefined);
+    const fetchedActivities =
+      activityIds.length > 0
+        ? await ctx.runQuery(this.component.activities.getMany, { activityIds })
+        : [];
+    const activityById = new Map(
+      activityIds.map((activityId, index) => [activityId, fetchedActivities[index] ?? null]),
+    );
+    return stepSummaries.map(({ definition, entries, activityId }) => {
+      const { key } = definition;
+      const event = activityId
+        ? journal.find((entry) => entry.kind === "event" && entry.name === activityId)
+        : undefined;
+      const activity = activityId ? (activityById.get(activityId) ?? null) : null;
           const failure = [...entries, ...(event ? [event] : [])].find(
             (entry) => entry.runResult?.kind === "failed",
           );
@@ -902,8 +917,7 @@ export class ManagedWorkflowManager {
               failure?.completedAt ??
               event?.completedAt,
           };
-        }),
-    );
+    });
   }
 
   async cancelActivities(

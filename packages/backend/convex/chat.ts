@@ -23,25 +23,27 @@ export const getMessages = query({
   ),
   handler: async (ctx, { room }) => {
     await requireRoomAction(ctx, room, capabilities.rooms.read);
-    const messages = await ctx.db
+    const rawMessages = await ctx.db
       .query("messages")
       .withIndex("by_room", (q) => q.eq("room", room))
       .order("desc")
-      .take(50)
-      .then(async (messages) => {
-        return await Promise.all(
-          messages.map(async (message) => {
-            const user = await authComponent.getAnyUserById(ctx, message.user);
-            return {
-              ...message,
-              user: {
-                _id: message.user,
-                name: user?.name,
-              },
-            };
-          }),
-        );
-      });
+      .take(50);
+    const uniqueUserIds = [...new Set(rawMessages.map((message) => message.user))];
+    const usersById = new Map(
+      await Promise.all(
+        uniqueUserIds.map(async (userId) => {
+          const user = await authComponent.getAnyUserById(ctx, userId);
+          return [userId, user?.name] as const;
+        }),
+      ),
+    );
+    const messages = rawMessages.map((message) => ({
+      ...message,
+      user: {
+        _id: message.user,
+        name: usersById.get(message.user),
+      },
+    }));
     return messages.reverse();
   },
 });
