@@ -22,6 +22,8 @@ test.each([
   ["waiting", "mediaPipelineV2"],
   ["cached", "mediaPipelineV3"],
   ["waiting", "mediaPipelineV3"],
+  ["cached", "mediaPipelineV4"],
+  ["waiting", "mediaPipelineV4"],
 ] as const)(
   "replays the journal, completes a %s run on %s, and settles its scope",
   async (mode, pipeline) => {
@@ -154,9 +156,13 @@ test.each([
       state: "completed",
       attempt: 1,
     });
-    expect(steps.find((step) => step.key === "download")).toMatchObject({ state: "skipped" });
+    expect(
+      steps.find((step) => step.key === (pipeline === "mediaPipelineV4" ? "ingest" : "download")),
+    ).toMatchObject({ state: "skipped" });
     expect(steps.find((step) => step.key === "extractMetadata")).toEqual(
-      pipeline === "mediaPipelineV3" ? expect.objectContaining({ state: "skipped" }) : undefined,
+      pipeline === "mediaPipelineV3" || pipeline === "mediaPipelineV4"
+        ? expect.objectContaining({ state: "skipped" })
+        : undefined,
     );
     for (let i = 0; i < 10; i++) await tick();
     const scopeId = await t.query(components.activities.artifacts.getScopeForWorkflow, {
@@ -196,6 +202,7 @@ async function fallbackPipeline(routingVersion: 1 | 2 = 2) {
   const t = await workflowTest();
   registerStripe(t);
   vi.stubEnv("STRIPE_PREMIUM_PRICE_ID", "price_premium");
+  vi.stubEnv("WORKER_CONVEX_CLOUD_ORIGIN", "http://backend:3210");
   vi.spyOn(authComponent, "getAuthUser").mockResolvedValue({
     _id: "owner",
     email: "owner@example.com",
@@ -256,12 +263,15 @@ async function fallbackPipeline(routingVersion: 1 | 2 = 2) {
     definition:
       | typeof mediaActivities.resolve
       | typeof mediaActivities.extractMetadata
-      | typeof mediaActivities.download,
+      | typeof mediaActivities.download
+      | typeof mediaActivities.ingest
+      | typeof mediaActivities.separate
+      | typeof mediaActivities.mux,
   ) =>
     t.mutation(components.activities.activities.claim, {
       protocolVersion: 2,
       taskQueue: definition.queue.name,
-      workerId: "test-worker",
+      workerId: `test-worker-${definition.queue.name}`,
       supportedActivities: [{ name: definition.name, version: definition.version }],
     });
   const untilClaim = async (definition: Parameters<typeof claim>[0]) => {
@@ -271,6 +281,49 @@ async function fallbackPipeline(routingVersion: 1 | 2 = 2) {
       if (lease) return lease;
     }
     throw new Error(`No ${definition.name} activity`);
+  };
+  const registerArtifact = async (attemptToken: string, slot: string) => {
+    const storageId = await t.action((components.activities as any).testFixture.upload, {
+      body: slot,
+    });
+    await t.mutation(components.activities.artifacts.createUpload, { attemptToken, slot });
+    return await t.mutation(components.activities.artifacts.registerUpload, {
+      attemptToken,
+      slot,
+      storageId,
+    });
+  };
+  const finishIngest = async () => {
+    const lease = await untilClaim(mediaActivities.ingest);
+    const videoArtifactId = await registerArtifact(lease.attemptToken, "videoArtifactId");
+    const audioArtifactId = await registerArtifact(lease.attemptToken, "audioArtifactId");
+    await t.mutation(components.activities.activities.complete, {
+      attemptToken: lease.attemptToken,
+      value: {
+        videoArtifactId,
+        audioArtifactId,
+        duration: 131,
+        videoContentType: "video/mp4",
+        audioContentType: "audio/flac",
+      },
+    });
+  };
+  const finishSeparate = async () => {
+    const lease = await untilClaim(mediaActivities.separate);
+    const instrumentalArtifactId = await registerArtifact(
+      lease.attemptToken,
+      "instrumentalArtifactId",
+    );
+    const vocalsArtifactId = await registerArtifact(lease.attemptToken, "vocalsArtifactId");
+    await t.mutation(components.activities.activities.complete, {
+      attemptToken: lease.attemptToken,
+      value: {
+        instrumentalArtifactId,
+        vocalsArtifactId,
+        contentType: "audio/flac",
+        model: "test-stem",
+      },
+    });
   };
   const resolve = await untilClaim(mediaActivities.resolve);
   const finishResolve = async (metadata = {}) => {
@@ -294,7 +347,20 @@ async function fallbackPipeline(routingVersion: 1 | 2 = 2) {
         .withIndex("by_asset_and_source", (q) => q.eq("asset", job!.asset!).eq("source", "lrclib"))
         .unique();
     });
-  return { t, http, jobId, workflowId, tick, claim, untilClaim, finishResolve, progress, lyrics };
+  return {
+    t,
+    http,
+    jobId,
+    workflowId,
+    tick,
+    claim,
+    untilClaim,
+    finishResolve,
+    finishIngest,
+    finishSeparate,
+    progress,
+    lyrics,
+  };
 }
 
 const extractedMetadata = { trackName: "Example Song", artistName: "Example Artist" };
@@ -307,15 +373,22 @@ const syncedRecord = {
   syncedLyrics: "[00:01.00] Example",
 };
 
-test("new v2 starts route to V3 and durably extract only after a real miss", async () => {
+test("new v2 starts route to V4, overlap ingest with LRCLIB, and overlap extraction with separate", async () => {
   const f = await fallbackPipeline();
   await f.finishResolve();
-  const extraction = await f.untilClaim(mediaActivities.extractMetadata);
+  // Ingest starts immediately in parallel with initial LRCLIB lookup.
+  await f.finishIngest();
+  // On a real miss, extractMetadata and separate run concurrently.
+  const [extraction] = await Promise.all([
+    f.untilClaim(mediaActivities.extractMetadata),
+    f.finishSeparate(),
+  ]);
   expect(extraction.input).toEqual({ title: "Unhelpful upload" });
   expect(f.http).toHaveBeenCalledTimes(1);
   expect(await f.progress()).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ key: "fetchLyrics", state: "completed" }),
+      expect.objectContaining({ key: "ingest", state: "completed" }),
       expect.objectContaining({ key: "extractMetadata", state: "running" }),
     ]),
   );
@@ -327,7 +400,7 @@ test("new v2 starts route to V3 and durably extract only after a real miss", asy
     attemptToken: extraction.attemptToken,
     value: extractedMetadata,
   });
-  await f.untilClaim(mediaActivities.download);
+  await f.untilClaim(mediaActivities.mux);
   expect(await f.lyrics()).toMatchObject({ state: "ready", metadata: { providerId: "1" } });
   expect(f.http).toHaveBeenCalledTimes(2);
   expect(String(f.http.mock.calls[1][0])).toContain("track_name=Example+Song");
@@ -343,7 +416,8 @@ test.each(["success", "http", "network"])("does not extract on original %s", asy
     track: extractedMetadata.trackName,
     artist: extractedMetadata.artistName,
   });
-  await f.untilClaim(mediaActivities.download);
+  await f.finishIngest();
+  await f.untilClaim(mediaActivities.separate);
   expect(await f.claim(mediaActivities.extractMetadata)).toBeNull();
   expect((await f.progress()).find((s) => s.key === "extractMetadata")?.state).toBe("pending");
   expect(await f.lyrics()).toMatchObject({ state: mode === "success" ? "ready" : "failed" });
@@ -357,10 +431,12 @@ test.each([
   "attempt-timeout",
   "retryable",
   "fallback-http",
-])("optional extraction %s is bounded and core download continues", async (mode) => {
+])("optional extraction %s is bounded and core separation continues", async (mode) => {
   const f = await fallbackPipeline();
   await f.finishResolve();
+  await f.finishIngest();
   if (mode === "deadline") {
+    await f.finishSeparate();
     // No worker claims the metadata queue: queue wait itself must expire.
     for (let i = 0; i < 50; i++) {
       await f.tick();
@@ -369,7 +445,10 @@ test.each([
     }
     await f.tick(60_000);
   } else {
-    const extraction = await f.untilClaim(mediaActivities.extractMetadata);
+    const [extraction] = await Promise.all([
+      f.untilClaim(mediaActivities.extractMetadata),
+      f.finishSeparate(),
+    ]);
     if (mode === "failed") {
       await f.t.mutation(components.activities.activities.fail, {
         attemptToken: extraction.attemptToken,
@@ -408,7 +487,7 @@ test.each([
       });
     }
   }
-  await f.untilClaim(mediaActivities.download);
+  await f.untilClaim(mediaActivities.mux);
   expect(await f.lyrics()).toMatchObject({ state: "not_found" });
   expect(f.http).toHaveBeenCalledTimes(mode === "fallback-http" ? 2 : 1);
   expect((await f.t.run((ctx) => ctx.db.get(f.jobId)))?.state).toBe("processing");

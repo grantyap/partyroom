@@ -51,6 +51,7 @@ export const lyricTrackMetadata = v.object({
 export const coreMediaOperationKind = v.union(
   v.literal("resolve"),
   v.literal("download"),
+  v.literal("ingest"),
   v.literal("extractAudio"),
   v.literal("separate"),
   v.literal("mux"),
@@ -66,6 +67,7 @@ export const mediaEnrichmentOperationKind = v.union(
 export const mediaOperationKind = v.union(
   v.literal("resolve"),
   v.literal("download"),
+  v.literal("ingest"),
   v.literal("extractAudio"),
   v.literal("separate"),
   v.literal("transcribe"),
@@ -75,7 +77,13 @@ export const mediaOperationKind = v.union(
   v.literal("mux"),
 );
 
-export type CoreMediaOperationKind = "resolve" | "download" | "extractAudio" | "separate" | "mux";
+export type CoreMediaOperationKind =
+  | "resolve"
+  | "download"
+  | "ingest"
+  | "extractAudio"
+  | "separate"
+  | "mux";
 
 export type MediaEnrichmentOperationKind =
   | "transcribe"
@@ -87,6 +95,12 @@ export type OperationKind = CoreMediaOperationKind | MediaEnrichmentOperationKin
 
 export const stageResult = v.union(
   v.object({ kind: v.literal("download"), artifactId: v.string() }),
+  v.object({
+    kind: v.literal("ingest"),
+    videoArtifactId: v.string(),
+    audioArtifactId: v.string(),
+    duration: v.optional(v.number()),
+  }),
   v.object({ kind: v.literal("extractAudio"), artifactId: v.string() }),
   v.object({
     kind: v.literal("separate"),
