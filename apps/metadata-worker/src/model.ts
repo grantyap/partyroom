@@ -73,6 +73,62 @@ export function loadedModel(value: unknown, device: Device) {
   return { device, model: MODEL, sizeBytes: model.size, gpuBytes: model.size_vram };
 }
 
+const PROMO_BRACKET_PATTERN =
+  /\s*(?:\(|\[|【)\s*(?:official\s*(?:music\s*)?(?:video|mv|audio|visualizer|lyric(?:s)?\s*video)|lyric(?:s)?\s*video|lyrics?|audio|visualizer|mv|m\/v|hd|4k|hq)\s*(?:\)|\]|】)\s*$/i;
+const PROMO_TRAILING_PATTERN =
+  /\s+(?:official\s*(?:music\s*)?(?:video|mv|audio|visualizer|lyric(?:s)?\s*video)|lyric(?:s)?\s*video|official\s+m\/v)\s*$/i;
+
+function stripPromoLabels(text: string): string {
+  let current = text.trim();
+  while (true) {
+    const next = current
+      .replace(PROMO_BRACKET_PATTERN, "")
+      .replace(PROMO_TRAILING_PATTERN, "")
+      .trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * Fast deterministic parser for unambiguous "Artist - Track" titles and already-complete
+ * inputs. Returns null whenever the title needs the LLM (quotes, missing separator, etc.).
+ */
+export function extractDeterministicMetadata(
+  input: MetadataInput,
+): { artistName: string | null; trackName: string | null } | null {
+  if (input.artistName && input.trackName) {
+    return { artistName: input.artistName, trackName: input.trackName };
+  }
+  const parts = input.title.split(/\s+[-–—]\s+/);
+  if (parts.length !== 2) return null;
+  const rawArtist = parts[0]?.trim();
+  const rawTrack = stripPromoLabels(parts[1] ?? "");
+  if (!rawArtist || !rawTrack) return null;
+  // Defer complex titles containing pipes or quoted substrings to the LLM.
+  if (/[|"“”'‘’]/.test(rawArtist) || /[|]/.test(rawTrack)) return null;
+  const artistName = input.artistName ?? rawArtist;
+  const trackName = input.trackName ?? rawTrack;
+  const source = `${input.title} ${input.artistName ?? ""} ${input.trackName ?? ""}`
+    .normalize("NFKC")
+    .toLowerCase();
+  if (
+    !source.includes(artistName.normalize("NFKC").toLowerCase()) ||
+    !source.includes(trackName.normalize("NFKC").toLowerCase())
+  ) {
+    return null;
+  }
+  if (
+    !input.artistName &&
+    !input.trackName &&
+    artistName.normalize("NFKC").toLowerCase() === trackName.normalize("NFKC").toLowerCase()
+  ) {
+    return null;
+  }
+  return { artistName, trackName };
+}
+
 export async function extractMetadata(
   input: MetadataInput,
   device: Device,
@@ -88,7 +144,7 @@ export async function extractMetadata(
       keep_alive: -1,
       options: {
         temperature: 0,
-        num_ctx: 2048,
+        num_ctx: 512,
         num_predict: 128,
         num_thread: 2,
         num_gpu: device === "cpu" ? 0 : 99,

@@ -27,10 +27,7 @@ describe("muxFfmpegCommand", () => {
   test("copies the web-safe video while encoding the replacement audio as AAC", () => {
     const command = muxFfmpegCommand("video", "instrumental", "karaoke.mp4");
 
-    expect(command.slice(command.indexOf("-threads"), command.indexOf("-i"))).toEqual([
-      "-threads",
-      "1",
-    ]);
+    expect(command).not.toContain("-threads");
     expect(command.slice(command.indexOf("-c:v"), command.indexOf("-c:a"))).toEqual([
       "-c:v",
       "copy",

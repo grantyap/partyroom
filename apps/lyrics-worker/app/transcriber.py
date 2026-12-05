@@ -70,15 +70,25 @@ class PytorchTranscriber:
         aligner_model: str,
         max_new_tokens: int,
         device: str,
+        max_inference_batch_size: int | None = None,
     ) -> None:
+        import os
+
         from qwen_asr import Qwen3ASRModel
 
         resolved_device, dtype = resolve_pytorch_device(device)
+        if max_inference_batch_size is None:
+            env_batch = os.getenv("LYRICS_INFERENCE_BATCH_SIZE")
+            default_batch = 4 if str(resolved_device).startswith("cuda") else 1
+            batch_size = int(env_batch) if env_batch and env_batch.isdigit() else default_batch
+        else:
+            batch_size = max_inference_batch_size
+        self.batch_size = max(1, batch_size)
         self._model = Qwen3ASRModel.from_pretrained(
             asr_model,
             dtype=dtype,
             device_map=resolved_device,
-            max_inference_batch_size=1,
+            max_inference_batch_size=self.batch_size,
             max_new_tokens=max_new_tokens,
             forced_aligner=aligner_model,
             forced_aligner_kwargs={"dtype": dtype, "device_map": resolved_device},
@@ -87,7 +97,7 @@ class PytorchTranscriber:
     def transcribe(
         self,
         *,
-        audio: tuple[Any, int],
+        audio: Any,
         language: str | None,
         return_time_stamps: bool,
     ) -> list[Any]:
