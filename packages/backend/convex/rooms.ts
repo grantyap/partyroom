@@ -55,7 +55,11 @@ export const getRoomByName = query({
       throw new Error("Room not found");
     }
 
-    await requireRoomAction(ctx, room._id, capabilities.rooms.read);
+    requireRoomPermission({
+      user: user._id,
+      room,
+      permission: capabilities.rooms.read,
+    });
 
     return {
       ...room,
@@ -103,21 +107,36 @@ export const getRecentRooms = query({
       .withIndex("by_user_and_last_visited_at", (q) => q.eq("user", user._id))
       .order("desc")
       .take(20);
-    const rooms = await Promise.all(
-      visits.map(async (visit) => {
-        const room = await ctx.db.get("rooms", visit.room);
-        if (!room || room.owner === user._id) return null;
-        const owner = await authComponent.getAnyUserById(ctx, room.owner);
+    const visitedRooms = (
+      await Promise.all(
+        visits.map(async (visit) => {
+          const room = await ctx.db.get("rooms", visit.room);
+          if (!room || room.owner === user._id) return null;
+          return { room, lastVisitedAt: visit.lastVisitedAt };
+        }),
+      )
+    ).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    const uniqueOwnerIds = [...new Set(visitedRooms.map(({ room }) => room.owner))];
+    const ownersById = new Map(
+      await Promise.all(
+        uniqueOwnerIds.map(async (ownerId) => {
+          const owner = await authComponent.getAnyUserById(ctx, ownerId);
+          return [ownerId, owner] as const;
+        }),
+      ),
+    );
+    return visitedRooms
+      .map(({ room, lastVisitedAt }) => {
+        const owner = ownersById.get(room.owner);
         if (!owner) return null;
         return {
           ...room,
           memberPermissions: room.memberPermissions ?? defaultRoomMemberPermissions,
           owner: { name: owner.name },
-          lastVisitedAt: visit.lastVisitedAt,
+          lastVisitedAt,
         };
-      }),
-    );
-    return rooms.filter(<T>(room: T | null): room is T => room !== null);
+      })
+      .filter(<T>(room: T | null): room is T => room !== null);
   },
 });
 
@@ -131,7 +150,7 @@ export const recordRoomVisitByName = mutation({
     }
 
     const room = await recordRoomVisitByNameForUser(ctx, name, user._id);
-    await requireRoomAction(ctx, room._id, capabilities.rooms.read);
+    requireRoomPermission({ user: user._id, room, permission: capabilities.rooms.read });
     return room;
   },
 });
