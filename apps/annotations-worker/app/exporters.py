@@ -15,6 +15,7 @@ def build_jams(
     title: str | None,
     extractor: str,
     source_id: str,
+    validate: bool = True,
 ) -> jams.JAMS:
     jam = jams.JAMS()
     jam.file_metadata.duration = duration
@@ -85,7 +86,8 @@ def build_jams(
                 )
         jam.annotations.append(annotation)
 
-    jam.validate(strict=True)
+    if validate:
+        jam.validate(strict=True)
     return jam
 
 

@@ -46,7 +46,7 @@ test("extraction is bounded, non-thinking, structured and requests GPU layers", 
   expect(body.stream).toBe(false);
   expect(body.options).toEqual({
     temperature: 0,
-    num_ctx: 2048,
+    num_ctx: 512,
     num_predict: 128,
     num_thread: 2,
     num_gpu: 99,
@@ -122,7 +122,7 @@ describe("metadata activity", () => {
     runProcess,
   });
 
-  test("registers the typed queue and runs through the managed process helper", async () => {
+  test("registers the typed queue and runs ambiguous titles through the managed process helper", async () => {
     const runProcess = mock(async () => ({
       exitCode: 0,
       stdout: JSON.stringify(result),
@@ -130,14 +130,29 @@ describe("metadata activity", () => {
     }));
     const ctx = context(runProcess);
     expect(extractMetadataActivity.definition.queue.name).toBe("metadata");
-    expect(await extractMetadataActivity.execute(ctx, { title: "Artist - Song" })).toEqual(
-      result.metadata,
-    );
-    expect(runProcess).toHaveBeenCalledWith(
-      inferenceCommand("extract", { title: "Artist - Song" }),
-      { terminateTimeoutMs: 10_000 },
-    );
+    const ambiguous = { title: "SILVR (실버) 'Night Drive' Official MV" };
+    expect(await extractMetadataActivity.execute(ctx, ambiguous)).toEqual(result.metadata);
+    expect(runProcess).toHaveBeenCalledWith(inferenceCommand("extract", ambiguous), {
+      terminateTimeoutMs: 10_000,
+    });
     expect(ctx.reportProgress).toHaveBeenLastCalledWith(1, "Song metadata extracted");
+  });
+
+  test("resolves unambiguous Artist - Track titles and complete inputs deterministically without starting a model", async () => {
+    const runProcess = mock(async () => ({ exitCode: 0, stdout: "", stderr: "" }));
+    expect(
+      await extractMetadataActivity.execute(context(runProcess), {
+        title: "Mira - Blue (Live) [Official Video]",
+      }),
+    ).toEqual({ artistName: "Mira", trackName: "Blue (Live)" });
+    expect(
+      await extractMetadataActivity.execute(context(runProcess), {
+        title: "Whatever",
+        artistName: "Artist",
+        trackName: "Song",
+      }),
+    ).toEqual({ artistName: "Artist", trackName: "Song" });
+    expect(runProcess).not.toHaveBeenCalled();
   });
 
   test("rejects invalid input without starting a model and marks it non-retryable", async () => {

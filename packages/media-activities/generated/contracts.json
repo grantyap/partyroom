@@ -133,6 +133,49 @@
       }
     }
   },
+  "ingest": {
+    "name": "media.ingest",
+    "version": 1,
+    "taskQueue": "media",
+    "input": {
+      "kind": "object",
+      "fields": {
+        "jobId": {
+          "kind": "string"
+        }
+      }
+    },
+    "output": {
+      "kind": "object",
+      "fields": {
+        "videoArtifactId": {
+          "kind": "artifact",
+          "disposition": "intermediate"
+        },
+        "audioArtifactId": {
+          "kind": "artifact",
+          "disposition": "intermediate"
+        },
+        "duration": {
+          "kind": "number"
+        },
+        "videoContentType": {
+          "kind": "string"
+        },
+        "audioContentType": {
+          "kind": "string"
+        }
+      }
+    },
+    "artifacts": {
+      "videoArtifactId": {
+        "disposition": "intermediate"
+      },
+      "audioArtifactId": {
+        "disposition": "intermediate"
+      }
+    }
+  },
   "extractAudio": {
     "name": "media.extractAudio",
     "version": 2,

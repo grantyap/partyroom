@@ -1,3 +1,4 @@
+import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -25,10 +26,23 @@ def transcribe_to_artifacts(
     chunk_seconds: int,
     chunk_completed: Callable[[int, int], None] | None = None,
     stage_changed: Callable[[str], None] | None = None,
+    batch_size: int | None = None,
+    silence_threshold: float | None = None,
 ) -> str | None:
     if stage_changed is not None:
         stage_changed("preprocessing")
     mono, target_sample_rate = load_mono_audio(audio_path)
+
+    effective_batch = (
+        batch_size
+        if batch_size is not None
+        else int(getattr(transcriber, "batch_size", 1))
+    )
+    effective_silence = (
+        silence_threshold
+        if silence_threshold is not None
+        else float(os.getenv("LYRICS_SILENCE_THRESHOLD", "0.002"))
+    )
 
     if stage_changed is not None:
         stage_changed("transcribing")
@@ -39,6 +53,8 @@ def transcribe_to_artifacts(
         chunk_seconds=chunk_seconds,
         cancelled=cancelled,
         chunk_completed=chunk_completed,
+        batch_size=effective_batch,
+        silence_threshold=effective_silence,
     )
     if cancelled.is_set():
         raise TranscriptionCancelled("Transcription was cancelled")

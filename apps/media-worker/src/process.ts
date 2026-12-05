@@ -1,5 +1,9 @@
 import { basename, extname, join } from "node:path";
-import { type ActivityContext, type ArtifactId } from "@partyroom/activity-worker";
+import {
+  ApplicationError,
+  type ActivityContext,
+  type ArtifactId,
+} from "@partyroom/activity-worker";
 import { z } from "zod";
 import { assertSafeSourceUrl } from "./network";
 
@@ -9,6 +13,7 @@ const maxBytes = Number(process.env.MAX_MEDIA_BYTES ?? 2_147_483_648);
 type OperationRequest =
   | { kind: "resolve"; input: { sourceUrl: string } }
   | { kind: "download"; input: { sourceUrl: string } }
+  | { kind: "ingest"; input: { sourceUrl: string } }
   | { kind: "extractAudio"; input: { sourceUrl: string } }
   | {
       kind: "mux";
@@ -38,6 +43,7 @@ export type MediaActivityReporter = {
   ): Promise<void>;
   runProcess: ActivityContext["runProcess"];
   uploadArtifact: ActivityContext["uploadArtifact"];
+  signal?: AbortSignal;
 };
 
 type ProcessReporter = MediaActivityReporter;
@@ -117,7 +123,11 @@ async function resolveSource(sourceUrl: string, reporter: ProcessReporter) {
   );
   const metadata = parseYtDlpMetadata(metadataJson);
   if (metadata.duration && metadata.duration > maxDuration) {
-    throw new Error("Media exceeds MAX_MEDIA_DURATION_SECONDS");
+    throw new ApplicationError(
+      "Media exceeds MAX_MEDIA_DURATION_SECONDS",
+      "MediaTooLong",
+      true,
+    );
   }
   return metadata;
 }
@@ -216,6 +226,8 @@ export function ytDlpDownloadCommand(sourceUrl: string, dir: string) {
   return [
     "yt-dlp",
     "--no-playlist",
+    "--concurrent-fragments",
+    "8",
     "--format",
     "bv[height<=720][ext=mp4][vcodec^=avc1]+ba/b[height<=720][ext=mp4][vcodec^=avc1][acodec^=mp4a]",
     "--merge-output-format",
@@ -238,6 +250,70 @@ export function ytDlpDownloadCommand(sourceUrl: string, dir: string) {
   ];
 }
 
+export function ytDlpIngestCommand(sourceUrl: string, dir: string) {
+  return [
+    "yt-dlp",
+    "--no-playlist",
+    "--concurrent-fragments",
+    "8",
+    "--format",
+    "bv[height<=720][ext=mp4][vcodec^=avc1]+ba/b[height<=720][ext=mp4][vcodec^=avc1][acodec^=mp4a]",
+    // Merge losslessly into MKV so audio is never re-encoded to AAC before separation.
+    "--merge-output-format",
+    "mkv",
+    "--postprocessor-args",
+    "Merger+ffmpeg_o:-c copy",
+    "--newline",
+    "--progress",
+    "--max-filesize",
+    String(maxBytes),
+    "--progress-template",
+    "download:download:%(info.format_id)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s",
+    "--output",
+    join(dir, "raw.%(ext)s"),
+    "--print",
+    "before_dl:partyroom-formats:%(requested_formats.:.{format_id,filesize,filesize_approx}|[])j",
+    "--print",
+    "after_move:filepath",
+    sourceUrl,
+  ];
+}
+
+export function ingestSplitFfmpegCommand(input: string, videoOut: string, audioOut: string) {
+  return [
+    "ffmpeg",
+    "-nostdin",
+    "-nostats",
+    "-y",
+    "-i",
+    input,
+    "-map",
+    "0:v:0",
+    "-an",
+    "-c:v",
+    "copy",
+    "-movflags",
+    "+faststart",
+    videoOut,
+    "-map",
+    "0:a:0",
+    "-vn",
+    "-c:a",
+    "flac",
+    "-compression_level",
+    "1",
+    "-ar",
+    "44100",
+    "-ac",
+    "2",
+    audioOut,
+    "-stats_period",
+    "1",
+    "-progress",
+    "pipe:1",
+  ];
+}
+
 export async function reportFinalUpload(
   reporter: Pick<MediaActivityReporter, "progress">,
   message: string,
@@ -251,8 +327,6 @@ export function muxFfmpegCommand(video: string, instrumental: string, output: st
     "-nostdin",
     "-nostats",
     "-y",
-    "-threads",
-    "1",
     "-i",
     video,
     "-i",
@@ -278,8 +352,8 @@ export function muxFfmpegCommand(video: string, instrumental: string, output: st
   ];
 }
 
-async function downloadFile(url: string, path: string) {
-  const response = await fetch(url);
+async function downloadFile(url: string, path: string, signal?: AbortSignal) {
+  const response = await fetch(url, { signal });
   if (!response.ok || !response.body) {
     throw new Error(`Unable to download input: HTTP ${response.status}`);
   }
@@ -446,15 +520,78 @@ async function processResolve(
   } satisfies WorkerResult;
 }
 
+async function processIngest(
+  request: Extract<OperationRequest, { kind: "ingest" }>,
+  reporter: ProcessReporter,
+  dir: string,
+) {
+  await assertSafeSourceUrl(request.input.sourceUrl);
+  let outputPath = "";
+  const downloadProgress = new YtDlpProgressAggregator();
+  const reportDownloadProgress = async (line: string) => {
+    const progress = downloadProgress.update(line);
+    if (progress === undefined) return;
+    await reporter.progress("downloading", progress * 0.75, "Downloading media");
+  };
+  await reporter.progress("downloading", 0, "Downloading media", true);
+  await run(
+    ytDlpIngestCommand(request.input.sourceUrl, dir),
+    async (line) => {
+      if (downloadProgress.configure(line)) {
+        return;
+      } else if (line.startsWith("download:")) {
+        await reportDownloadProgress(line);
+      } else if (line.trim()) {
+        outputPath = line.trim();
+      }
+    },
+    reporter,
+    reportDownloadProgress,
+  );
+  if (!outputPath || !outputPath.startsWith(dir) || !(await Bun.file(outputPath).exists())) {
+    throw new Error("yt-dlp did not produce the expected output file");
+  }
+
+  const duration = await probeDuration(outputPath, reporter);
+  const videoOut = join(dir, "video.mp4");
+  const audioOut = join(dir, "audio.flac");
+  await reporter.progress("extracting", 0.75, "Preparing video and audio streams", true);
+  await runFfmpeg(
+    ingestSplitFfmpegCommand(outputPath, videoOut, audioOut),
+    duration,
+    {
+      ...reporter,
+      progress: async (stage, progress, message, force) => {
+        const scaled = progress === undefined ? undefined : 0.75 + progress * 0.15;
+        await reporter.progress(stage, scaled, message, force);
+      },
+    },
+    "extracting",
+  );
+  await reporter.progress("uploading", 0.9, "Uploading source streams", true);
+  const [videoArtifactId, audioArtifactId] = await Promise.all([
+    uploadOutput(reporter, "videoArtifactId", videoOut),
+    uploadOutput(reporter, "audioArtifactId", audioOut),
+  ]);
+  await reportFinalUpload(reporter, "Uploaded source streams");
+  return {
+    videoArtifactId,
+    audioArtifactId,
+    duration,
+    videoContentType: "video/mp4",
+    audioContentType: "audio/flac",
+  };
+}
+
 async function processExtractAudio(
   request: Extract<OperationRequest, { kind: "extractAudio" }>,
   reporter: ProcessReporter,
   dir: string,
 ) {
   const input = join(dir, "source");
-  const output = join(dir, "audio.wav");
+  const output = join(dir, "audio.flac");
   await reporter.progress("extracting", 0, "Downloading source audio", true);
-  await downloadFile(request.input.sourceUrl, input);
+  await downloadFile(request.input.sourceUrl, input, reporter.signal);
   const duration = await probeDuration(input, reporter);
   await runFfmpeg(
     [
@@ -468,7 +605,9 @@ async function processExtractAudio(
       "-map",
       "0:a:0",
       "-c:a",
-      "pcm_s16le",
+      "flac",
+      "-compression_level",
+      "1",
       "-ar",
       "44100",
       "-ac",
@@ -487,7 +626,7 @@ async function processExtractAudio(
   return {
     artifactId: await uploadOutput(reporter, "artifactId", output),
     duration,
-    contentType: "audio/wav",
+    contentType: "audio/flac",
   };
 }
 
@@ -501,8 +640,8 @@ async function processMux(
   const output = join(dir, "karaoke.mp4");
   await reporter.progress("muxing", 0, "Downloading media streams", true);
   await Promise.all([
-    downloadFile(request.input.videoUrl, video),
-    downloadFile(request.input.instrumentalUrl, instrumental),
+    downloadFile(request.input.videoUrl, video, reporter.signal),
+    downloadFile(request.input.instrumentalUrl, instrumental, reporter.signal),
   ]);
   const inputDuration = await probeDuration(video, reporter);
   await runFfmpeg(muxFfmpegCommand(video, instrumental, output), inputDuration, reporter, "muxing");
@@ -515,7 +654,7 @@ async function processMux(
   };
 }
 
-async function sourceUrl(attemptToken: string) {
+async function sourceUrl(attemptToken: string, signal?: AbortSignal) {
   const apiUrl = process.env.ACTIVITY_WORKER_API_URL;
   const token = process.env.ACTIVITY_WORKER_TOKEN;
   if (!apiUrl || !token) throw new Error("Activity worker API is not configured");
@@ -526,6 +665,7 @@ async function sourceUrl(attemptToken: string) {
       "content-type": "application/json",
     },
     body: JSON.stringify({ attemptToken }),
+    signal,
   });
   if (!response.ok) throw new Error(`Media source request failed with HTTP ${response.status}`);
   const body = (await response.json()) as { sourceUrl?: string };
@@ -537,7 +677,7 @@ export async function resolveActivity(attemptToken: string, reporter: MediaActiv
   return await processResolve(
     {
       kind: "resolve",
-      input: { sourceUrl: await sourceUrl(attemptToken) },
+      input: { sourceUrl: await sourceUrl(attemptToken, reporter.signal) },
     } as Extract<OperationRequest, { kind: "resolve" }>,
     reporter,
   );
@@ -551,12 +691,32 @@ export async function downloadActivity(
   const result = await processDownload(
     {
       kind: "download",
-      input: { sourceUrl: await sourceUrl(attemptToken) },
+      input: { sourceUrl: await sourceUrl(attemptToken, reporter.signal) },
     } as Extract<OperationRequest, { kind: "download" }>,
     reporter,
     directory,
   );
   return { ...result, artifactId: result.artifactId as ArtifactId };
+}
+
+export async function ingestActivity(
+  attemptToken: string,
+  reporter: MediaActivityReporter,
+  directory: string,
+) {
+  const result = await processIngest(
+    {
+      kind: "ingest",
+      input: { sourceUrl: await sourceUrl(attemptToken, reporter.signal) },
+    } as Extract<OperationRequest, { kind: "ingest" }>,
+    reporter,
+    directory,
+  );
+  return {
+    ...result,
+    videoArtifactId: result.videoArtifactId as ArtifactId,
+    audioArtifactId: result.audioArtifactId as ArtifactId,
+  };
 }
 
 export async function extractAudioActivity(
