@@ -7,23 +7,31 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
-from partyroom_activity_worker import ActivityContext, Worker
+from fastapi import FastAPI, Header, HTTPException, Response
+from partyroom_activity_worker import ActivityContext, Worker, replace_url_origin
 
 from .activities_generated import (
     AnalyzeMelodyInput, AnalyzeMelodyOutput, AssembleAnnotationsInput,
     AssembleAnnotationsOutput, analyze_melody, assemble_annotations,
 )
 from .exporters import build_jams, write_midi, write_musicxml
+from .melody import melody_model_name
 
 
 WORK_DIR = Path(os.getenv("WORK_DIR", "/work"))
 MAX_BYTES = int(os.getenv("MAX_MEDIA_BYTES", str(2 * 1024 * 1024 * 1024)))
-MELODY_MODEL = "librosa.pyin"
+MELODY_MODEL = melody_model_name()
 API_URL = os.environ["ACTIVITY_WORKER_API_URL"].rstrip("/") + "/"
 TOKEN = os.environ["ACTIVITY_WORKER_TOKEN"]
-worker = Worker(api_url=API_URL, token=TOKEN, worker_id=os.getenv("ACTIVITY_WORKER_ID", "annotations-worker"),
-                task_queue="annotations", max_concurrent_activities=int(os.getenv("ANNOTATIONS_WORKER_CONCURRENCY", "1")))
+ARTIFACT_ORIGIN = os.getenv("ACTIVITY_ARTIFACT_ORIGIN")
+worker = Worker(
+    api_url=API_URL,
+    token=TOKEN,
+    worker_id=os.getenv("ACTIVITY_WORKER_ID", "annotations-worker"),
+    task_queue="annotations",
+    max_concurrent_activities=int(os.getenv("ANNOTATIONS_WORKER_CONCURRENCY", "1")),
+    artifact_origin=ARTIFACT_ORIGIN,
+)
 
 
 async def download(
@@ -32,10 +40,11 @@ async def download(
     on_progress: Callable[[int, int], Awaitable[None]] | None = None,
 ) -> None:
     size = 0
+    artifact_url = replace_url_origin(url, ARTIFACT_ORIGIN) if ARTIFACT_ORIGIN else url
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(60, read=600), follow_redirects=True
     ) as client:
-        async with client.stream("GET", url) as response:
+        async with client.stream("GET", artifact_url) as response:
             response.raise_for_status()
             total = int(response.headers.get("content-length", "0"))
             if total > MAX_BYTES:
@@ -47,9 +56,45 @@ async def download(
                     size += len(chunk)
                     if size > MAX_BYTES:
                         raise ValueError("Input exceeds MAX_MEDIA_BYTES")
-                    output.write(chunk)
+                    await asyncio.to_thread(output.write, chunk)
                     if on_progress is not None:
                         await on_progress(size, total)
+
+
+def _export_annotation_files(
+    lyrics_path: Path,
+    melody_path: Path,
+    jams_path: Path,
+    midi_path: Path,
+    musicxml_path: Path,
+    *,
+    duration: float,
+    title: str | None,
+    extractor: str,
+    source_id: str,
+) -> None:
+    lyrics = json.loads(lyrics_path.read_text(encoding="utf-8"))
+    melody = json.loads(melody_path.read_text(encoding="utf-8"))
+    # jam.save(..., strict=True) validates the JAMS document once; skip the
+    # redundant validation pass inside build_jams to halve JSON schema overhead.
+    jam = build_jams(
+        lyrics,
+        melody,
+        duration=duration,
+        title=title,
+        extractor=extractor,
+        source_id=source_id,
+        validate=False,
+    )
+    jam.save(str(jams_path), strict=True)
+    write_midi(melody.get("notes", []), lyrics.get("observations", []), midi_path)
+    write_musicxml(
+        melody.get("notes", []),
+        lyrics.get("observations", []),
+        duration=duration,
+        title=title,
+        path=musicxml_path,
+    )
 
 
 @worker.activity(analyze_melody)
@@ -136,48 +181,55 @@ async def assemble(context: ActivityContext, activity: AssembleAnnotationsInput)
                 ),
             ),
         )
-        lyrics = json.loads(lyrics_path.read_text(encoding="utf-8"))
-        melody = json.loads(melody_path.read_text(encoding="utf-8"))
-        await context.report_progress(0.25, "Validating and exporting JAMS annotations")
-        jam = build_jams(lyrics, melody, duration=activity.duration, title=activity.title,
-                         extractor=activity.extractor, source_id=activity.source_id)
-        jam.save(str(jams_path), strict=True)
-        await context.report_progress(0.5, "Exporting vocal-guide MIDI")
-        write_midi(melody.get("notes", []), lyrics.get("observations", []), midi_path)
-        await context.report_progress(0.625, "Exporting vocal-guide MusicXML")
-        write_musicxml(melody.get("notes", []), lyrics.get("observations", []),
-                       duration=activity.duration, title=activity.title, path=musicxml_path)
+        await context.report_progress(0.25, "Validating and exporting annotation files")
+        await asyncio.to_thread(
+            _export_annotation_files,
+            lyrics_path,
+            melody_path,
+            jams_path,
+            midi_path,
+            musicxml_path,
+            duration=activity.duration,
+            title=activity.title,
+            extractor=activity.extractor,
+            source_id=activity.source_id,
+        )
         await context.report_progress(0.75, "Uploading annotation exports")
         if any(
             path.stat().st_size > MAX_BYTES
             for path in (jams_path, midi_path, musicxml_path)
         ):
             raise ValueError("Output exceeds MAX_MEDIA_BYTES")
-        return AssembleAnnotationsOutput(
-            annotations_artifact_id=await context.upload_artifact(
+        annotations_id, midi_id, musicxml_id = await asyncio.gather(
+            context.upload_artifact(
                 "annotationsArtifactId",
                 jams_path,
                 "application/json",
                 on_progress=context.progress_reporter(
-                    0.75, 0.833, "Uploading JAMS annotations"
+                    0.75, 0.85, "Uploading JAMS annotations"
                 ),
             ),
-            midi_artifact_id=await context.upload_artifact(
+            context.upload_artifact(
                 "midiArtifactId",
                 midi_path,
                 "audio/midi",
                 on_progress=context.progress_reporter(
-                    0.833, 0.917, "Uploading vocal-guide MIDI"
+                    0.85, 0.92, "Uploading vocal-guide MIDI"
                 ),
             ),
-            music_xml_artifact_id=await context.upload_artifact(
+            context.upload_artifact(
                 "musicXmlArtifactId",
                 musicxml_path,
                 "application/vnd.recordare.musicxml+xml",
                 on_progress=context.progress_reporter(
-                    0.917, 1, "Uploading vocal-guide MusicXML"
+                    0.92, 1, "Uploading vocal-guide MusicXML"
                 ),
             ),
+        )
+        return AssembleAnnotationsOutput(
+            annotations_artifact_id=annotations_id,
+            midi_artifact_id=midi_id,
+            music_xml_artifact_id=musicxml_id,
             content_type="application/json",
         )
     finally:
@@ -193,3 +245,11 @@ async def health() -> dict[str, object]:
         **worker.health(),
         "model": MELODY_MODEL,
     }
+
+
+@app.post("/wake", status_code=204)
+async def wake(authorization: str | None = Header(default=None)) -> Response:
+    if not worker.verify_bearer_token(authorization):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    worker.wake()
+    return Response(status_code=204)

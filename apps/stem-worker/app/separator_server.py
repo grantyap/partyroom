@@ -121,7 +121,7 @@ def _separator_options(model_dir: Path, output_dir: Path) -> dict[str, Any]:
     overlap = float(os.getenv("STEM_MDX_OVERLAP", "0.1"))
     if not 0 <= overlap < 1:
         raise ValueError("STEM_MDX_OVERLAP must be at least 0 and less than 1")
-    return {
+    options: dict[str, Any] = {
         "log_level": logging.INFO,
         "model_file_dir": str(model_dir),
         "output_dir": str(output_dir),
@@ -134,6 +134,9 @@ def _separator_options(model_dir: Path, output_dir: Path) -> dict[str, Any]:
             "enable_denoise": False,
         },
     }
+    if os.getenv("STEM_USE_AUTOCAST", "false").lower() == "true":
+        options["use_autocast"] = True
+    return options
 
 
 def _create_separator(backend: str, model: str, model_dir: Path, output_dir: Path):
