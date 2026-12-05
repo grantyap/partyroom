@@ -88,13 +88,31 @@ test("metadata worker uses explicit CPU/CUDA modes and native Metal in Mac mode"
   }
   expect(worker.scripts["dev:mac"]).toContain("METADATA_DEVICE=metal");
   expect(mac.services.backend.extra_hosts).toContain("host.docker.internal:host-gateway");
+  for (const raw of [
+    base.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS,
+    mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS,
+  ]) {
+    const match = /^\$\{ACTIVITY_WORKER_WAKE_URLS:-(.+)\}$/.exec(raw);
+    expect(match).not.toBeNull();
+    const entries = match![1]!.split(",");
+    expect(entries.length).toBe(5);
+    for (const entry of entries) {
+      expect(entry).toMatch(/^(media|stems|lyrics|annotations|metadata)=http:\/\/.+\/wake$/);
+    }
+  }
   expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
-    "http://host.docker.internal:4200/wake",
+    "media=http://media-worker:4100/wake",
   );
   expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
-    "http://host.docker.internal:4300/wake",
+    "stems=http://host.docker.internal:4200/wake",
   );
   expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
-    "http://host.docker.internal:4500/wake",
+    "lyrics=http://host.docker.internal:4300/wake",
+  );
+  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
+    "annotations=http://annotations-worker:4400/wake",
+  );
+  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
+    "metadata=http://host.docker.internal:4500/wake",
   );
 });
