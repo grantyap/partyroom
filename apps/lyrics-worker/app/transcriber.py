@@ -1,7 +1,11 @@
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from .aligner import AlignedWord, resolve_pytorch_device
+from .aligner import (
+    AlignedWord,
+    resolve_pytorch_attn_implementation,
+    resolve_pytorch_device,
+)
 
 
 @dataclass(frozen=True)
@@ -84,15 +88,30 @@ class PytorchTranscriber:
         else:
             batch_size = max_inference_batch_size
         self.batch_size = max(1, batch_size)
-        self._model = Qwen3ASRModel.from_pretrained(
-            asr_model,
-            dtype=dtype,
-            device_map=resolved_device,
-            max_inference_batch_size=self.batch_size,
-            max_new_tokens=max_new_tokens,
-            forced_aligner=aligner_model,
-            forced_aligner_kwargs={"dtype": dtype, "device_map": resolved_device},
-        )
+        attn_impl = resolve_pytorch_attn_implementation(resolved_device)
+        aligner_kwargs: dict[str, Any] = {
+            "dtype": dtype,
+            "device_map": resolved_device,
+        }
+        model_kwargs: dict[str, Any] = {
+            "dtype": dtype,
+            "device_map": resolved_device,
+            "max_inference_batch_size": self.batch_size,
+            "max_new_tokens": max_new_tokens,
+            "forced_aligner": aligner_model,
+            "forced_aligner_kwargs": aligner_kwargs,
+        }
+        if attn_impl:
+            model_kwargs["attn_implementation"] = attn_impl
+            aligner_kwargs["attn_implementation"] = attn_impl
+        try:
+            self._model = Qwen3ASRModel.from_pretrained(asr_model, **model_kwargs)
+        except TypeError:
+            if "attn_implementation" not in model_kwargs:
+                raise
+            model_kwargs.pop("attn_implementation", None)
+            aligner_kwargs.pop("attn_implementation", None)
+            self._model = Qwen3ASRModel.from_pretrained(asr_model, **model_kwargs)
 
     def transcribe(
         self,

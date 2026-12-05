@@ -87,4 +87,14 @@ test("metadata worker uses explicit CPU/CUDA modes and native Metal in Mac mode"
     expect(worker.scripts[name]).toBeDefined();
   }
   expect(worker.scripts["dev:mac"]).toContain("METADATA_DEVICE=metal");
+  expect(mac.services.backend.extra_hosts).toContain("host.docker.internal:host-gateway");
+  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
+    "http://host.docker.internal:4200/wake",
+  );
+  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
+    "http://host.docker.internal:4300/wake",
+  );
+  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
+    "http://host.docker.internal:4500/wake",
+  );
 });

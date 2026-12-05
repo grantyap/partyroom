@@ -80,11 +80,14 @@ const environment = {
   ACTIVITY_WORKER_API_URL:
     process.env.ACTIVITY_WORKER_API_URL ??
     `http://127.0.0.1:${siteProxyPort}/activities/workers/`,
+  ACTIVITY_IDLE_POLL_MS: process.env.ACTIVITY_IDLE_POLL_MS ?? "5000",
   ACTIVITY_WORKER_ID:
     process.env.LYRICS_ACTIVITY_WORKER_ID ?? "lyrics-worker-macos",
   HF_HOME: process.env.HF_HOME ?? join(cacheDirectory, "models"),
   HOST: process.env.LYRICS_WORKER_HOST ?? "127.0.0.1",
   LYRICS_BACKEND: "mlx",
+  LYRICS_KEEP_MODEL_WARM: process.env.LYRICS_KEEP_MODEL_WARM ?? "true",
+  LYRICS_WORKER_CONCURRENCY: process.env.LYRICS_WORKER_CONCURRENCY ?? "1",
   PATH: `${join(workerDirectory, ".venv", "bin")}${delimiter}${process.env.PATH ?? ""}`,
   PORT: process.env.LYRICS_WORKER_PORT ?? "4300",
   WORK_DIR: process.env.LYRICS_WORK_DIR ?? join(cacheDirectory, "work"),
