@@ -6,6 +6,7 @@ import {
   type ActivityInput,
   type ActivityOutput,
   type ArtifactId,
+  workflowStep,
 } from "@partyroom/activities";
 import { mediaActivities } from "@partyroom/media-activities";
 import type { FunctionReference } from "convex/server";
@@ -111,7 +112,7 @@ export const start = internalMutation({
     const workflowId = await managedWorkflow.start(
       ctx,
       rowWorkflowVersion(job) === 2
-        ? internal.media.enrichment.mediaEnrichmentV2
+        ? internal.media.enrichment.mediaEnrichmentV3
         : internal.media.enrichment.mediaEnrichment,
       { enrichmentId },
       {
@@ -594,10 +595,277 @@ const mediaEnrichmentHandler = mediaEnrichmentDefinition.handler(async (step, { 
   );
 });
 
-// Keep the original export forever while v1 journals can still reference it.
+// Keep the original exports while V1/V2 journals can still reference them.
 export const mediaEnrichment = mediaEnrichmentHandler;
 export const mediaEnrichmentV1 = mediaEnrichmentHandler;
 export const mediaEnrichmentV2 = mediaEnrichmentHandler;
+
+type SuggestOffsetAction = FunctionReference<
+  "action",
+  "internal",
+  {
+    requestId: string;
+    generatedLyricsUrl: string;
+    referenceObservations: Array<{ time: number; duration: number; value: string }>;
+    referenceTiming: "word" | "line";
+  },
+  number | null
+>;
+
+const suggestOffsetOperation: SuggestOffsetAction = internal.media.lrclib.suggestOffset;
+
+const mediaEnrichmentV3Definition = managedWorkflow.define({
+  args: { enrichmentId: v.id("mediaEnrichments") },
+  steps: {
+    transcribe: activityStep(mediaActivities.transcribe, {
+      input: inputBuilders.transcribe,
+      label: "Transcribe lyrics",
+      order: 5,
+    }),
+    alignLyrics: activityStep(mediaActivities.alignLyrics, {
+      input: inputBuilders.alignLyrics,
+      label: "Align LRCLIB lyrics",
+      order: 6,
+    }),
+    analyzeMelody: activityStep(mediaActivities.analyzeMelody, {
+      input: inputBuilders.analyzeMelody,
+      label: "Analyze melody",
+      order: 7,
+    }),
+    suggestLyricOffset: workflowStep({
+      action: suggestOffsetOperation,
+      retry: false,
+      label: "Suggest lyric offset",
+      order: 8.5,
+    }),
+    assembleAnnotations: activityStep(mediaActivities.assembleAnnotations, {
+      input: inputBuilders.assembleAnnotations,
+      label: "Assemble annotations",
+      order: 9,
+    }),
+  },
+});
+
+export const mediaEnrichmentV3 = mediaEnrichmentV3Definition.handler(
+  async (step, { enrichmentId }) => {
+    await step.runMutation(
+      internal.media.enrichment.markGeneratedLyricsProcessing,
+      { enrichmentId, workflowId: step.workflowId },
+      { name: "mark-generated-lyrics-processing", inline: true },
+    );
+
+    const shouldAlign = await step.runQuery(
+      internal.media.enrichment.shouldAlignLrclibLyrics,
+      { enrichmentId, workflowId: step.workflowId },
+      { name: "prepare-lrclib-alignment", inline: true },
+    );
+
+    let transcription: ActivityOutput<(typeof mediaActivities)["transcribe"]>;
+    let alignment: ActivityOutput<(typeof mediaActivities)["alignLyrics"]> | null = null;
+    let melodyOutcome: PromiseSettledResult<
+      ActivityOutput<(typeof mediaActivities)["analyzeMelody"]>
+    >;
+
+    // analyzeMelody depends only on vocalsArtifactId and runs on CPU-only
+    // annotations-worker, so overlap it with transcription and alignment.
+    if (shouldAlign) {
+      const outcomes = await step.parallelSettled({
+        transcription: step.steps.transcribe.run({ enrichmentId }),
+        alignment: step.steps.alignLyrics.run({ enrichmentId }),
+        melody: step.steps.analyzeMelody.run({ enrichmentId }),
+      });
+      if (outcomes.transcription.status === "rejected") {
+        throw outcomes.transcription.reason;
+      }
+      transcription = outcomes.transcription.value;
+      if (outcomes.alignment.status === "fulfilled") {
+        alignment = outcomes.alignment.value;
+      } else {
+        console.warn("[lrclib] Unable to align lyrics", {
+          enrichmentId,
+          error:
+            outcomes.alignment.reason instanceof Error
+              ? outcomes.alignment.reason.message
+              : String(outcomes.alignment.reason),
+        });
+      }
+      melodyOutcome = outcomes.melody;
+    } else {
+      await step.steps.alignLyrics.skip("No line-timed lyrics required alignment");
+      const outcomes = await step.parallelSettled({
+        transcription: step.steps.transcribe.run({ enrichmentId }),
+        melody: step.steps.analyzeMelody.run({ enrichmentId }),
+      });
+      if (outcomes.transcription.status === "rejected") {
+        throw outcomes.transcription.reason;
+      }
+      transcription = outcomes.transcription.value;
+      melodyOutcome = outcomes.melody;
+    }
+
+    await step.runMutation(
+      internal.media.enrichment.recordGeneratedLyrics,
+      {
+        enrichmentId,
+        workflowId: step.workflowId,
+        textArtifactId: transcription.lyricsArtifactId,
+        timedArtifactId: transcription.timedLyricsArtifactId,
+      },
+      { name: "record-generated-lyrics", inline: true },
+    );
+    if (alignment) {
+      await step.runMutation(
+        internal.media.enrichment.recordAlignedLrclibLyrics,
+        {
+          enrichmentId,
+          workflowId: step.workflowId,
+          timedArtifactId: alignment.timedLyricsArtifactId,
+        },
+        { name: "record-aligned-lrclib-lyrics", inline: true },
+      );
+    }
+
+    let hasMelody = false;
+    if (melodyOutcome.status === "fulfilled") {
+      await step.runMutation(
+        internal.media.enrichment.recordMelody,
+        {
+          enrichmentId,
+          workflowId: step.workflowId,
+          artifactId: melodyOutcome.value.artifactId,
+        },
+        { name: "record-melody", inline: true },
+      );
+      hasMelody = true;
+    } else {
+      const error = melodyOutcome.reason;
+      await step.runMutation(
+        internal.media.enrichment.markAnnotationsFailed,
+        {
+          enrichmentId,
+          workflowId: step.workflowId,
+          errorMessage: error instanceof Error ? error.message : String(error),
+        },
+        { name: "mark-melody-failed", inline: true },
+      );
+    }
+
+    const offsetInputs = await step.runQuery(
+      internal.media.enrichment.getLyricOffsetSuggestionInputs,
+      { enrichmentId, workflowId: step.workflowId },
+      { name: "prepare-lyric-offset", inline: true },
+    );
+
+    if (offsetInputs && hasMelody) {
+      const finalBatch = await step.parallelSettled({
+        offset: step.steps.suggestLyricOffset.run({ requestId: enrichmentId, ...offsetInputs }),
+        annotations: step.steps.assembleAnnotations.run({ enrichmentId }),
+      });
+      if (finalBatch.offset.status === "fulfilled" && finalBatch.offset.value !== null) {
+        await step.runMutation(
+          internal.media.enrichment.recordSuggestedLyricOffset,
+          {
+            enrichmentId,
+            workflowId: step.workflowId,
+            suggestedOffsetMs: finalBatch.offset.value,
+          },
+          { name: "record-lyric-offset", inline: true },
+        );
+      } else if (finalBatch.offset.status === "rejected") {
+        console.warn("[lrclib] Unable to suggest lyrics offset", {
+          enrichmentId,
+          error:
+            finalBatch.offset.reason instanceof Error
+              ? finalBatch.offset.reason.message
+              : String(finalBatch.offset.reason),
+        });
+      }
+      if (finalBatch.annotations.status === "fulfilled") {
+        const annotations = finalBatch.annotations.value;
+        await step.runMutation(
+          internal.media.enrichment.recordAnnotations,
+          {
+            enrichmentId,
+            workflowId: step.workflowId,
+            annotationsArtifactId: annotations.annotationsArtifactId,
+            midiArtifactId: annotations.midiArtifactId,
+            musicXmlArtifactId: annotations.musicXmlArtifactId,
+          },
+          { name: "record-annotations", inline: true },
+        );
+      } else {
+        const error = finalBatch.annotations.reason;
+        await step.runMutation(
+          internal.media.enrichment.markAnnotationsFailed,
+          {
+            enrichmentId,
+            workflowId: step.workflowId,
+            errorMessage: error instanceof Error ? error.message : String(error),
+          },
+          { name: "mark-annotations-failed", inline: true },
+        );
+      }
+    } else {
+      if (offsetInputs) {
+        try {
+          const suggestedOffsetMs = await step.steps.suggestLyricOffset.run({
+            requestId: enrichmentId,
+            ...offsetInputs,
+          });
+          if (suggestedOffsetMs !== null) {
+            await step.runMutation(
+              internal.media.enrichment.recordSuggestedLyricOffset,
+              { enrichmentId, workflowId: step.workflowId, suggestedOffsetMs },
+              { name: "record-lyric-offset", inline: true },
+            );
+          }
+        } catch (error) {
+          console.warn("[lrclib] Unable to suggest lyrics offset", {
+            enrichmentId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      } else {
+        await step.steps.suggestLyricOffset.skip("No unaligned LRCLIB lyrics require offset");
+      }
+
+      if (hasMelody) {
+        try {
+          const annotations = await step.steps.assembleAnnotations.run({ enrichmentId });
+          await step.runMutation(
+            internal.media.enrichment.recordAnnotations,
+            {
+              enrichmentId,
+              workflowId: step.workflowId,
+              annotationsArtifactId: annotations.annotationsArtifactId,
+              midiArtifactId: annotations.midiArtifactId,
+              musicXmlArtifactId: annotations.musicXmlArtifactId,
+            },
+            { name: "record-annotations", inline: true },
+          );
+        } catch (error) {
+          await step.runMutation(
+            internal.media.enrichment.markAnnotationsFailed,
+            {
+              enrichmentId,
+              workflowId: step.workflowId,
+              errorMessage: error instanceof Error ? error.message : String(error),
+            },
+            { name: "mark-annotations-failed", inline: true },
+          );
+        }
+      } else {
+        await step.steps.assembleAnnotations.skip("Melody analysis was unavailable");
+      }
+    }
+
+    await step.runMutation(
+      internal.media.enrichment.complete,
+      { enrichmentId, workflowId: step.workflowId },
+      { name: "complete-enrichment", inline: true },
+    );
+  },
+);
 
 export const onComplete = internalMutation({
   args: {

@@ -78,10 +78,21 @@ export const assembleAnnotations = defineActivityInput({
   args: { enrichmentId: v.id("mediaEnrichments") },
   handler: async (ctx, { enrichmentId, workflowId }) => {
     const { asset } = await requireCurrentEnrichment(ctx, enrichmentId, workflowId);
-    const lyrics = await getLyricTrack(ctx, asset._id, "generated");
+    const [lrclib, generated] = await Promise.all([
+      getLyricTrack(ctx, asset._id, "lrclib"),
+      getLyricTrack(ctx, asset._id, "generated"),
+    ]);
+    const preferredTimedArtifactId =
+      lrclib?.state === "ready" && lrclib.timing === "word" && lrclib.timedArtifactId
+        ? lrclib.timedArtifactId
+        : generated?.timedArtifactId;
+    const [lyricsUrl, melodyUrl] = await Promise.all([
+      artifactUrl(ctx, preferredTimedArtifactId),
+      artifactUrl(ctx, asset.melodyArtifactId),
+    ]);
     return {
-      lyricsUrl: await artifactUrl(ctx, lyrics?.timedArtifactId),
-      melodyUrl: await artifactUrl(ctx, asset.melodyArtifactId),
+      lyricsUrl,
+      melodyUrl,
       duration: asset.duration!,
       extractor: asset.extractor,
       sourceId: asset.sourceId,
