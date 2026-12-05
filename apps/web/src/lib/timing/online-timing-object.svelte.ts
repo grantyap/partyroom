@@ -380,6 +380,7 @@ export class OnlineTimingObject extends EventTarget implements ITimingObject {
 
   async #synchronize(sampleCount: number) {
     for (let index = 0; index < sampleCount; index += 1) {
+      if (this.#readyState === "closed") return;
       try {
         await this.#sampleClock();
       } catch {

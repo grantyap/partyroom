@@ -26,11 +26,11 @@ element so it can open the popover and remain accessible.
 	import { Input } from "#lib/components/ui/input/index.js";
 	import * as Popover from "#lib/components/ui/popover/index.js";
 	import { Check, Copy, Share2 } from "@lucide/svelte";
-	import QRCode from "qrcode";
 	import { onMount, type Snippet } from "svelte";
 
 	let { trigger }: { trigger?: Snippet<[ShareTriggerRenderProps]> } = $props();
 
+	let open = $state(false);
 	let shareUrl = $state("");
 	let qrCodeUrl = $state("");
 	let qrError = $state(false);
@@ -43,16 +43,19 @@ element so it can open the popover and remain accessible.
 	});
 
 	$effect(() => {
-		if (!shareUrl) return;
+		if (!open || !shareUrl || qrCodeUrl) return;
 		let cancelled = false;
 		qrError = false;
 
-		void QRCode.toDataURL(shareUrl, {
-			errorCorrectionLevel: "M",
-			margin: 2,
-			width: 512,
-			color: { dark: "#09090b", light: "#ffffff" },
-		})
+		void import("qrcode")
+			.then(({ default: QRCode }) =>
+				QRCode.toDataURL(shareUrl, {
+					errorCorrectionLevel: "M",
+					margin: 2,
+					width: 512,
+					color: { dark: "#09090b", light: "#ffffff" },
+				}),
+			)
 			.then((url) => {
 				if (!cancelled) qrCodeUrl = url;
 			})
@@ -86,7 +89,7 @@ element so it can open the popover and remain accessible.
 	}
 </script>
 
-<Popover.Root>
+<Popover.Root bind:open>
 	{#if trigger}
 		<Popover.Trigger child={trigger} aria-label="Share this room" />
 	{:else}

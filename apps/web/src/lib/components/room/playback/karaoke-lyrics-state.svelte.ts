@@ -82,8 +82,6 @@ export class KaraokeLyricsState {
       const controller = new AbortController();
       void fetch(browserReachableServiceUrl(track.content.url, PUBLIC_CONVEX_URL), {
         signal: controller.signal,
-        // Replace cached artifacts truncated by the previous storage proxy.
-        cache: "reload",
       })
         .then((response) => {
           if (!response.ok) {
@@ -147,28 +145,35 @@ export class KaraokeLyricsState {
     return this.#error;
   }
 
+  readonly #adjustedTime = $derived(
+    this.currentTime - (Number.isFinite(this.lyricsOffsetMs) ? this.lyricsOffsetMs : 0) / 1_000,
+  );
+  readonly #activeCueIndex = $derived(findKaraokeCue(this.#cues, this.#adjustedTime));
+  readonly #activeCue = $derived(
+    this.#activeCueIndex >= 0 ? this.#cues[this.#activeCueIndex] : undefined,
+  );
+  readonly #nextCue = $derived(
+    this.#activeCueIndex >= 0 ? this.#cues[this.#activeCueIndex + 1] : undefined,
+  );
+
   get currentTime() {
     return this.options.getCurrentTime();
   }
 
   get adjustedTime() {
-    return (
-      this.currentTime - (Number.isFinite(this.lyricsOffsetMs) ? this.lyricsOffsetMs : 0) / 1_000
-    );
+    return this.#adjustedTime;
   }
 
   get activeCueIndex() {
-    return findKaraokeCue(this.#cues, this.adjustedTime);
+    return this.#activeCueIndex;
   }
 
   get activeCue() {
-    const index = this.activeCueIndex;
-    return index >= 0 ? this.#cues[index] : undefined;
+    return this.#activeCue;
   }
 
   get nextCue() {
-    const index = this.activeCueIndex;
-    return index >= 0 ? this.#cues[index + 1] : undefined;
+    return this.#nextCue;
   }
 
   get wordTiming() {
