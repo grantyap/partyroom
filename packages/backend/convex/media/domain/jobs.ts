@@ -463,8 +463,14 @@ export async function recordStageResultForJob(
   { jobId, result }: { jobId: Id<"mediaJobs">; result: Infer<typeof stageResult> },
 ) {
   const { job, asset } = await requireOwnedAsset(ctx, jobId);
-  if (result.kind !== "separate")
+  if (result.kind === "ingest") {
+    await Promise.all([
+      activities.validateProduced(ctx, job.workflowId!, result.videoArtifactId, "videoArtifactId"),
+      activities.validateProduced(ctx, job.workflowId!, result.audioArtifactId, "audioArtifactId"),
+    ]);
+  } else if (result.kind !== "separate") {
     await activities.validateProduced(ctx, job.workflowId!, result.artifactId, "artifactId");
+  }
   if (result.kind === "separate") {
     await activities.publishArtifacts(ctx, job.workflowId!, asset._id, {
       instrumentalArtifactId: result.instrumentalArtifactId,
@@ -474,20 +480,25 @@ export async function recordStageResultForJob(
   const patch =
     result.kind === "download"
       ? { sourceArtifactId: result.artifactId }
-      : result.kind === "extractAudio"
-        ? { extractedAudioArtifactId: result.artifactId }
-        : result.kind === "separate"
-          ? {
-              instrumentalArtifactId: result.instrumentalArtifactId,
-              vocalsArtifactId: result.vocalsArtifactId,
-            }
-          : { finalArtifactId: result.artifactId };
+      : result.kind === "ingest"
+        ? {
+            sourceArtifactId: result.videoArtifactId,
+            extractedAudioArtifactId: result.audioArtifactId,
+          }
+        : result.kind === "extractAudio"
+          ? { extractedAudioArtifactId: result.artifactId }
+          : result.kind === "separate"
+            ? {
+                instrumentalArtifactId: result.instrumentalArtifactId,
+                vocalsArtifactId: result.vocalsArtifactId,
+              }
+            : { finalArtifactId: result.artifactId };
   for (const [key, value] of Object.entries(patch)) {
     const previous = asset[key as keyof typeof asset];
     if (previous && previous !== value) throw new Error("Run output is already recorded");
   }
   const durationPatch =
-    result.kind === "mux" &&
+    (result.kind === "mux" || result.kind === "ingest") &&
     result.duration !== undefined &&
     Number.isFinite(result.duration) &&
     result.duration > 0
