@@ -200,9 +200,13 @@ export class ActivityWorker {
   private readonly fetch: Fetch;
   private readonly maxConcurrentActivities: number;
   private readonly idlePollIntervalMs: number;
+  private readonly activePollIntervalMs: number;
+  private readonly activeWindowMs = 10_000;
   private readonly requestTimeoutMs: number;
   private readonly instanceId = crypto.randomUUID();
   private stopController: AbortController | null = null;
+  private wakeWaiters = new Set<() => void>();
+  private lastActivityAt = 0;
   private loops: Promise<void>[] = [];
   private running = 0;
   private lastPollAt: number | null = null;
@@ -215,7 +219,10 @@ export class ActivityWorker {
     if (!options.taskQueue.trim()) throw new Error("taskQueue must not be empty");
     this.fetch = options.fetch ?? globalThis.fetch;
     this.maxConcurrentActivities = Math.max(1, options.maxConcurrentActivities ?? 1);
-    this.idlePollIntervalMs = Math.max(100, options.idlePollIntervalMs ?? 1_000);
+    const envIdleMs = Number(process.env.ACTIVITY_IDLE_POLL_MS);
+    const defaultIdleMs = Number.isFinite(envIdleMs) && envIdleMs >= 100 ? envIdleMs : 1_000;
+    this.idlePollIntervalMs = Math.max(100, options.idlePollIntervalMs ?? defaultIdleMs);
+    this.activePollIntervalMs = Math.min(this.idlePollIntervalMs, 100);
     this.requestTimeoutMs = Math.max(1_000, options.requestTimeoutMs ?? 10_000);
     for (const handler of options.activities) {
       if (handler.definition.queue.name !== options.taskQueue) {
@@ -243,9 +250,37 @@ export class ActivityWorker {
     const controller = this.stopController;
     if (!controller) return;
     controller.abort("Worker is stopping");
+    this.wake();
     await Promise.allSettled(this.loops);
     this.stopController = null;
     this.loops = [];
+  }
+
+  wake() {
+    this.lastActivityAt = Date.now();
+    for (const notify of this.wakeWaiters) notify();
+    this.wakeWaiters.clear();
+  }
+
+  handleWakeRequest(request: Request): Response {
+    const authorization = request.headers.get("authorization");
+    if (!authorization?.startsWith("Bearer ")) {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const supplied = authorization.slice(7);
+    const expected = this.options.token;
+    if (supplied.length !== expected.length) {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    let diff = 0;
+    for (let i = 0; i < expected.length; i += 1) {
+      diff |= supplied.charCodeAt(i) ^ expected.charCodeAt(i);
+    }
+    if (diff !== 0) {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    this.wake();
+    return new Response(null, { status: 204 });
   }
 
   health() {
@@ -274,6 +309,39 @@ export class ActivityWorker {
     }
   }
 
+  private currentPollIntervalMs() {
+    if (this.lastActivityAt > 0 && Date.now() - this.lastActivityAt < this.activeWindowMs) {
+      return this.activePollIntervalMs;
+    }
+    return this.idlePollIntervalMs;
+  }
+
+  private waitForNextPoll(milliseconds: number, signal: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      const onWake = () => {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        clearTimeout(timeout);
+        this.wakeWaiters.delete(onWake);
+        reject(signal.reason);
+      };
+      const timeout = setTimeout(() => {
+        this.wakeWaiters.delete(onWake);
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, milliseconds);
+      this.wakeWaiters.add(onWake);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
   private async poll(slot: number, stopSignal: AbortSignal) {
     while (!stopSignal.aborted) {
       try {
@@ -293,19 +361,21 @@ export class ActivityWorker {
           stopSignal,
         );
         if (!activity) {
-          await delay(this.idlePollIntervalMs, stopSignal);
+          await this.waitForNextPoll(this.currentPollIntervalMs(), stopSignal);
           continue;
         }
+        this.lastActivityAt = Date.now();
         this.running += 1;
         try {
           await this.execute(activity, stopSignal);
         } finally {
+          this.lastActivityAt = Date.now();
           this.running -= 1;
         }
       } catch (error) {
         if (stopSignal.aborted) return;
         console.error("Activity claim failed", error);
-        await delay(this.idlePollIntervalMs, stopSignal).catch(() => undefined);
+        await this.waitForNextPoll(this.idlePollIntervalMs, stopSignal).catch(() => undefined);
       }
     }
   }

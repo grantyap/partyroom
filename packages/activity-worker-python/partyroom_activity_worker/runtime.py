@@ -1,5 +1,7 @@
 import asyncio
 import contextlib
+import fcntl
+import hmac
 import inspect
 import os
 import time
@@ -30,6 +32,44 @@ def locked_process_command(*command: str) -> tuple[str, ...]:
     """Serialize model processes across workers sharing a lock file."""
     path = os.getenv("ACTIVITY_PROCESS_LOCK_PATH")
     return ("flock", "--no-fork", path, *command) if path else command
+
+
+@contextlib.asynccontextmanager
+async def hardware_lock(
+    context: "ActivityContext",
+    path: str | None = None,
+    *,
+    poll_interval: float = 0.05,
+) -> AsyncIterator[None]:
+    """Acquire ACTIVITY_PROCESS_LOCK_PATH around inference only, staying cancelable."""
+    lock_path = path if path is not None else os.getenv("ACTIVITY_PROCESS_LOCK_PATH")
+    if not lock_path:
+        yield
+        return
+
+    lock_file_path = Path(lock_path)
+    await asyncio.to_thread(lock_file_path.parent.mkdir, parents=True, exist_ok=True)
+    handle = await asyncio.to_thread(lock_file_path.open, "a+")
+    acquired = False
+    try:
+        while not acquired:
+            if context.is_cancelled:
+                raise asyncio.CancelledError("Activity cancelled while waiting for hardware lock")
+            try:
+                await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+            except BlockingIOError:
+                try:
+                    await asyncio.wait_for(context.wait_cancelled(), timeout=poll_interval)
+                except TimeoutError:
+                    continue
+        yield
+    finally:
+        if acquired:
+            with contextlib.suppress(OSError):
+                await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(handle.close)
 
 
 class ApplicationError(Exception):
@@ -169,12 +209,14 @@ class ActivityContext:
         on_stdout_line: Callable[[str], Awaitable[None] | None] | None = None,
         terminate_timeout: float = 5.0,
         max_output_bytes: int = 1_048_576,
+        use_process_lock: bool = True,
     ) -> ManagedProcessResult:
         """Run child work while the parent event loop remains available for leases."""
         if not command:
             raise ValueError("At least one command argument is required")
+        exec_command = locked_process_command(*command) if use_process_lock else command
         process = await asyncio.create_subprocess_exec(
-            *locked_process_command(*command),
+            *exec_command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -273,7 +315,18 @@ class Worker:
         self.instance_id = str(uuid.uuid4())
         self.task_queue = task_queue
         self.max_concurrent_activities = max(1, max_concurrent_activities)
-        self.idle_poll_interval = max(0.1, idle_poll_interval)
+        env_idle_ms = os.getenv("ACTIVITY_IDLE_POLL_MS")
+        default_idle = idle_poll_interval
+        if env_idle_ms and idle_poll_interval == 1.0:
+            try:
+                parsed = float(env_idle_ms) / 1000.0
+                if parsed >= 0.1:
+                    default_idle = parsed
+            except ValueError:
+                pass
+        self.idle_poll_interval = max(0.1, default_idle)
+        self.active_poll_interval = min(self.idle_poll_interval, 0.1)
+        self._active_window_seconds = 10.0
         self.request_timeout = max(1.0, request_timeout)
         self.artifact_origin = artifact_origin
         self.transport = transport
@@ -281,6 +334,8 @@ class Worker:
         self._tasks: list[asyncio.Task[None]] = []
         self._client: httpx.AsyncClient | None = None
         self._stopping = asyncio.Event()
+        self._wake = asyncio.Event()
+        self._last_activity_at = 0.0
         self._running = 0
         self._last_poll_at: float | None = None
         self._last_renewal_at: float | None = None
@@ -330,6 +385,7 @@ class Worker:
 
     async def stop(self) -> None:
         self._stopping.set()
+        self._wake.set()
         tasks, self._tasks = self._tasks, []
         for task in tasks:
             task.cancel()
@@ -337,6 +393,15 @@ class Worker:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
+
+    def wake(self) -> None:
+        self._last_activity_at = time.monotonic()
+        self._wake.set()
+
+    def verify_bearer_token(self, authorization: str | None) -> bool:
+        if not authorization or not authorization.startswith("Bearer "):
+            return False
+        return hmac.compare_digest(authorization[7:], self.token)
 
     @contextlib.asynccontextmanager
     async def lifespan(self, _app: object) -> AsyncIterator[None]:
@@ -372,6 +437,25 @@ class Worker:
             )
             expected = now + 1
 
+    def _current_poll_interval(self) -> float:
+        if (
+            self._last_activity_at > 0.0
+            and (time.monotonic() - self._last_activity_at) < self._active_window_seconds
+        ):
+            return self.active_poll_interval
+        return self.idle_poll_interval
+
+    async def _wait_for_poll(self, timeout: float) -> None:
+        if self._wake.is_set():
+            self._wake.clear()
+            return
+        try:
+            await asyncio.wait_for(self._wake.wait(), timeout=timeout)
+        except TimeoutError:
+            return
+        finally:
+            self._wake.clear()
+
     async def _poll(self, slot: int) -> None:
         while not self._stopping.is_set():
             try:
@@ -389,19 +473,21 @@ class Worker:
                     },
                 )
                 if body is None:
-                    await asyncio.sleep(self.idle_poll_interval)
+                    await self._wait_for_poll(self._current_poll_interval())
                     continue
                 claimed = ClaimedActivity.model_validate(body)
+                self._last_activity_at = time.monotonic()
                 self._running += 1
                 try:
                     await self._execute(claimed)
                 finally:
+                    self._last_activity_at = time.monotonic()
                     self._running -= 1
             except asyncio.CancelledError:
                 raise
             except Exception as error:  # noqa: BLE001 - polling must survive transient failures
                 print(f"Activity claim failed: {error}")
-                await asyncio.sleep(self.idle_poll_interval)
+                await self._wait_for_poll(self.idle_poll_interval)
 
     async def _execute(self, claimed: ClaimedActivity) -> None:
         entry = self._handlers.get(_activity_key(claimed.activity_type, claimed.activity_version))
@@ -412,15 +498,20 @@ class Worker:
         lease_lost = asyncio.Event()
         lease_expires_at = claimed.lease_expires_at
         renew_lock = asyncio.Lock()
+        pending_progress: dict[str, object] = {}
+        progress_dirty = asyncio.Event()
+        last_progress_flush = 0.0
+        progress_flush_interval = 2.0
 
         async def renew(**values: object) -> None:
-            nonlocal lease_expires_at
+            nonlocal lease_expires_at, last_progress_flush
             async with renew_lock:
+                merged = {**pending_progress, **_without_none(values)}
                 body = await self._request(
                     "renew",
                     {
                         "attemptToken": claimed.attempt_token,
-                        **_without_none(values),
+                        **merged,
                     },
                 )
                 response = RenewalResponse.model_validate(body)
@@ -428,15 +519,48 @@ class Worker:
                     lease_lost.set()
                     return
                 self._last_renewal_at = _now_ms()
+                last_progress_flush = time.monotonic()
                 if response.lease_expires_at is not None:
                     lease_expires_at = response.lease_expires_at
                 if response.cancel_requested:
                     cancellation.set()
 
+        async def context_renew(**values: object) -> None:
+            # Heartbeats send immediately; progress updates buffer in memory so
+            # streaming downloads/uploads never block on Convex mutation RTTs.
+            if "heartbeat_details" in values and values["heartbeat_details"] is not None:
+                await renew(**values)
+                return
+            cleaned = _without_none(values)
+            if cleaned:
+                pending_progress.update(cleaned)
+                progress_dirty.set()
+
         async def renew_loop() -> None:
             while not cancellation.is_set() and not lease_lost.is_set():
-                wait = max(0.25, min(5.0, (lease_expires_at - _now_ms()) / 3_000))
-                await asyncio.sleep(wait)
+                lease_wait = max(0.25, min(5.0, (lease_expires_at - _now_ms()) / 3_000))
+                if progress_dirty.is_set():
+                    wait = max(
+                        0.0,
+                        min(
+                            lease_wait,
+                            progress_flush_interval - (time.monotonic() - last_progress_flush),
+                        ),
+                    )
+                else:
+                    wait = lease_wait
+                try:
+                    await asyncio.wait_for(progress_dirty.wait(), timeout=wait)
+                    if (time.monotonic() - last_progress_flush) < progress_flush_interval:
+                        remaining = min(
+                            lease_wait,
+                            progress_flush_interval - (time.monotonic() - last_progress_flush),
+                        )
+                        if remaining > 0:
+                            await asyncio.sleep(remaining)
+                except TimeoutError:
+                    pass
+                progress_dirty.clear()
                 try:
                     await renew()
                 except asyncio.CancelledError:
@@ -511,7 +635,7 @@ class Worker:
                 schedule_deadline=claimed.schedule_deadline,
                 artifact_slots=tuple(claimed.artifact_slots),
             ),
-            renew,
+            context_renew,
             cancellation,
             upload_artifact,
         )
