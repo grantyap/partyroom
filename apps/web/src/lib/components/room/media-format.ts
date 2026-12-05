@@ -4,6 +4,7 @@ const stageLabels: Record<string, string> = {
   resolve: "Resolve source",
   fetchLyrics: "Fetch synced lyrics",
   download: "Download source",
+  ingest: "Download and extract media",
   extractAudio: "Extract audio",
   separate: "Separate stems",
   transcribe: "Transcribe lyrics",

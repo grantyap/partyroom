@@ -53,6 +53,21 @@ spacing, or other layout.
 		error = null;
 	});
 
+	async function readClock(): Promise<{ timestamp: number }> {
+		try {
+			const response = await fetch("/api/clock", { cache: "no-store" });
+			if (response.ok) {
+				const data = (await response.json()) as { timestamp?: unknown };
+				if (typeof data.timestamp === "number" && Number.isFinite(data.timestamp)) {
+					return { timestamp: data.timestamp };
+				}
+			}
+		} catch {
+			// Fall back to the Convex clock action when the local clock route is unavailable.
+		}
+		return serverClock({});
+	}
+
 	const timing = new OnlineTimingObject({
 		playStartDelaySeconds: 0,
 		getProviderState: () =>
@@ -62,7 +77,7 @@ spacing, or other layout.
 						revision: playback.data.playback.revision,
 					}
 				: undefined,
-		readProviderClock: () => serverClock({}),
+		readProviderClock: readClock,
 		updateProvider: async (vector, { playStartDelaySeconds }) => {
 			const requestKey = playback.data?.current?._id;
 			if (!requestKey) throw new Error("Nothing is playing");

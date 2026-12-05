@@ -140,10 +140,12 @@ const jamsAnnotationMetadataSchema = z
   })
   .passthrough();
 
+const jamsAnnotationDataSchema = z.union([z.array(jamsObservationSchema), denseJamsDataSchema]);
+
 const jamsAnnotationSchema = z
   .object({
     namespace: z.string().min(1),
-    data: z.union([z.array(jamsObservationSchema), denseJamsDataSchema]),
+    data: jamsAnnotationDataSchema,
     annotation_metadata: jamsAnnotationMetadataSchema.nullish(),
     sandbox: sandboxSchema.optional(),
     time: finiteNonNegative.nullish(),
@@ -371,13 +373,38 @@ const displayLyricObservationsSchema = z
     ),
   );
 
+function extractRawJamsLyricsData(value: unknown): unknown[] {
+  if (!value || typeof value !== "object") return [];
+  const doc = value as { file_metadata?: unknown; annotations?: unknown; sandbox?: unknown };
+  if (
+    !Array.isArray(doc.annotations) ||
+    !jamsFileMetadataSchema.safeParse(doc.file_metadata).success ||
+    !sandboxSchema.safeParse(doc.sandbox).success
+  ) {
+    return [];
+  }
+  for (const annotation of doc.annotations) {
+    if (!annotation || typeof annotation !== "object") continue;
+    const candidate = annotation as { namespace?: unknown; data?: unknown };
+    if (candidate.namespace !== "lyrics") continue;
+    if (Array.isArray(candidate.data)) {
+      if (candidate.data.length > 0) return candidate.data;
+      continue;
+    }
+    const parsedDense = denseJamsDataSchema.safeParse(candidate.data);
+    if (parsedDense.success && parsedDense.data.length > 0) {
+      return parsedDense.data;
+    }
+  }
+  return [];
+}
+
 export function parseLyricObservations(value: unknown): LyricObservation[] {
   const direct = directLyricsSchema.safeParse(value);
-  const observations = direct.success
-    ? direct.data
-    : (parseKaraokeJams(value)?.lyrics.find(({ data }) => data.length > 0)?.data ?? []);
+  const raw = direct.success ? direct.data : extractRawJamsLyricsData(value);
+  if (raw.length === 0) return [];
   return displayLyricObservationsSchema
-    .parse(observations)
+    .parse(raw)
     .sort((left, right) => left.time - right.time);
 }
 
@@ -458,10 +485,29 @@ export function lyricsIntoCues(
 }
 
 export function findKaraokeCue(cues: KaraokeCue[], currentTime: number): number {
-  if (cues.length === 0 || !Number.isFinite(currentTime)) return -1;
-  for (let index = cues.length - 1; index >= 0; index -= 1) {
+  const length = cues.length;
+  if (length === 0 || !Number.isFinite(currentTime)) return -1;
+
+  // Binary search for the rightmost cue with cue.start <= currentTime.
+  // Cues produced by lyricsIntoCues are sorted by start time; scan backward
+  // only while a previous cue could still overlap currentTime.
+  let low = 0;
+  let high = length - 1;
+  let rightMost = -1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    if (cues[mid].start <= currentTime) {
+      rightMost = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  for (let index = rightMost; index >= 0; index -= 1) {
     const cue = cues[index];
     if (currentTime >= cue.start && currentTime < cue.end) return index;
+    // Fast exit for non-overlapping cues once we pass the candidate start.
+    if (index < rightMost && cue.end <= cues[rightMost].start) break;
   }
   return -1;
 }

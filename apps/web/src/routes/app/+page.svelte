@@ -56,7 +56,7 @@
 				{#each rooms.data ?? [] as room (room._id)}
 					<Item.Root variant="outline">
 						{#snippet child({ props })}
-							<a href="/app/rooms/{room.name}" {...props}>
+							<a href="/app/rooms/{room.name}" data-sveltekit-preload-data="off" {...props}>
 								<Item.Header>
 									<Item.Title>{room.name}</Item.Title>
 									<p class="text-sm text-muted-foreground">Owned by you</p>
@@ -85,7 +85,7 @@
 				{#each recentRooms.data ?? [] as room (room._id)}
 					<Item.Root variant="outline">
 						{#snippet child({ props })}
-							<a href="/app/rooms/{room.name}" {...props}>
+							<a href="/app/rooms/{room.name}" data-sveltekit-preload-data="off" {...props}>
 								<Item.Header>
 									<Item.Title>{room.name}</Item.Title>
 									<p class="text-sm text-muted-foreground">

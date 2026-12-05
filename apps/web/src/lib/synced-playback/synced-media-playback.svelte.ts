@@ -154,6 +154,7 @@ export class SyncedMediaPlayback {
   #alignmentErrorSeconds = $state<number>();
   #mediaTimelineRevision = $state(0);
   #audioOutput = $state.raw<MediaAudioOutput>();
+  #cachedAudioBuffer: { url: string; buffer: AudioBuffer } | undefined;
   #audioOutputDelaySeconds = $state(0);
   #audioCompensationActive = $state(false);
   #transposeReady = $state(false);
@@ -266,6 +267,9 @@ export class SyncedMediaPlayback {
         this.#transposeError = null;
         return;
       }
+      if (this.#cachedAudioBuffer && this.#cachedAudioBuffer.url !== audioUrl) {
+        this.#cachedAudioBuffer = undefined;
+      }
       if (!active) {
         this.#appliedSemitones = 0;
         this.#transposeReady = Boolean(audioUrl) && !MediaAudioOutput.unavailableReason;
@@ -276,6 +280,10 @@ export class SyncedMediaPlayback {
       this.#transposeReady = Boolean(audioUrl) && !MediaAudioOutput.unavailableReason;
       this.#appliedSemitones = 0;
       const initialSemitones = untrack(() => options.getTransposeSemitones?.() ?? 0);
+      const cachedBuffer =
+        audioUrl && this.#cachedAudioBuffer?.url === audioUrl
+          ? this.#cachedAudioBuffer.buffer
+          : undefined;
       const output = untrack(() =>
         audioUrl
           ? MediaAudioOutput.create(
@@ -284,6 +292,12 @@ export class SyncedMediaPlayback {
               audioUrl,
               alignmentToleranceSeconds,
               initialSemitones,
+              {
+                predecodedBuffer: cachedBuffer,
+                onBufferDecoded: (buffer) => {
+                  this.#cachedAudioBuffer = { url: audioUrl, buffer };
+                },
+              },
             )
           : undefined,
       );

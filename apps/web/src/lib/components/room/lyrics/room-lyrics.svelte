@@ -126,16 +126,17 @@
 			{:else}
 				<div class="space-y-6 px-5 py-6">
 					{#each lyrics.cues as cue, index (`${lyrics.selectedLyrics?.id}:${cue.start}:${index}`)}
+						{@const isActive = lyrics.activeCueIndex === index}
 						<div
 							bind:this={lyricLines[index]}
 							class="transition-opacity opacity-45 data-[active=true]:opacity-100"
-							data-active={lyrics.activeCueIndex === index ? "true" : undefined}
+							data-active={isActive ? "true" : undefined}
 						>
 							<KaraokeLyricLine
 								{cue}
-								currentTime={lyrics.adjustedTime}
+								currentTime={isActive ? lyrics.adjustedTime : -1}
 								wordTiming={lyrics.wordTiming}
-								active={lyrics.activeCueIndex === index}
+								active={isActive}
 								class="wrap-anywhere text-left text-lg font-semibold leading-relaxed tracking-tight [&>span]:inline-block [&>span]:max-w-full [&[data-lyric-line=current][data-lyric-timing=line]]:text-primary [&_[data-lyric-word=complete]]:text-primary [&_[data-lyric-word=current]]:text-primary [&>span]:me-[0.28em] [&>span:last-child]:me-0"
 							/>
 						</div>
