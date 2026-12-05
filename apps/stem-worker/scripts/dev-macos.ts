@@ -70,11 +70,12 @@ const environment = {
     process.env.ACTIVITY_ARTIFACT_ORIGIN ?? `http://127.0.0.1:${convexPort}`,
   ACTIVITY_WORKER_API_URL:
     process.env.ACTIVITY_WORKER_API_URL ?? `http://127.0.0.1:${siteProxyPort}/activities/workers/`,
+  ACTIVITY_IDLE_POLL_MS: process.env.ACTIVITY_IDLE_POLL_MS ?? "5000",
   ACTIVITY_WORKER_ID: process.env.ACTIVITY_WORKER_ID ?? "stem-worker-macos",
   HOST: process.env.STEM_WORKER_HOST ?? "127.0.0.1",
   MODEL_DIR: process.env.MODEL_DIR ?? join(cacheDirectory, "models"),
   STEM_BACKEND: "mlx",
-  STEM_MDX_BATCH_SIZE: process.env.STEM_MDX_BATCH_SIZE ?? "2",
+  STEM_MDX_BATCH_SIZE: process.env.STEM_MDX_BATCH_SIZE ?? "4",
   STEM_MDX_OVERLAP: process.env.STEM_MDX_OVERLAP ?? "0.1",
   STEM_MLX_CACHE_CLEAR_POLICY: process.env.STEM_MLX_CACHE_CLEAR_POLICY ?? "deferred",
   STEM_MLX_SPEED_MODE: process.env.STEM_MLX_SPEED_MODE ?? "default",

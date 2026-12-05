@@ -111,6 +111,29 @@ class TranscriberTest(unittest.TestCase):
             {"dtype": "bfloat16", "device_map": "cpu"},
         )
 
+    def test_cuda_enables_sdpa_and_falls_back_when_unsupported(self) -> None:
+        calls = []
+
+        def fake_from_pretrained(model: str, **kwargs: object) -> object:
+            calls.append(dict(kwargs))
+            if "attn_implementation" in kwargs:
+                raise TypeError("unexpected keyword argument 'attn_implementation'")
+            return object()
+
+        module = types.ModuleType("qwen_asr")
+        module.Qwen3ASRModel = types.SimpleNamespace(from_pretrained=fake_from_pretrained)
+        with patch.dict(sys.modules, {"qwen_asr": module}), patch(
+            "app.transcriber.resolve_pytorch_device",
+            return_value=("cuda:0", "bfloat16"),
+        ):
+            create_transcriber(
+                "pytorch", asr_model="asr", aligner_model="aligner", max_new_tokens=512
+            )
+
+        self.assertEqual(calls[0]["attn_implementation"], "sdpa")
+        self.assertEqual(calls[0]["max_inference_batch_size"], 4)
+        self.assertNotIn("attn_implementation", calls[1])
+
     def test_rejects_unknown_backend(self) -> None:
         with self.assertRaisesRegex(ValueError, "Unsupported lyrics backend"):
             create_transcriber(
