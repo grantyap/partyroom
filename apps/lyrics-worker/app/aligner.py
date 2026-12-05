@@ -1,5 +1,13 @@
+import os
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+
+def resolve_pytorch_attn_implementation(resolved_device: str) -> str | None:
+    explicit = os.getenv("LYRICS_ATTN_IMPLEMENTATION", "").strip()
+    if explicit:
+        return None if explicit.lower() == "none" else explicit
+    return "sdpa" if str(resolved_device).startswith("cuda") else None
 
 
 @dataclass(frozen=True)
@@ -71,11 +79,20 @@ class PytorchForcedAligner:
         from qwen_asr import Qwen3ForcedAligner
 
         resolved_device, dtype = resolve_pytorch_device(device)
-        self._aligner = Qwen3ForcedAligner.from_pretrained(
-            model,
-            dtype=dtype,
-            device_map=resolved_device,
-        )
+        attn_impl = resolve_pytorch_attn_implementation(resolved_device)
+        kwargs: dict[str, Any] = {
+            "dtype": dtype,
+            "device_map": resolved_device,
+        }
+        if attn_impl:
+            kwargs["attn_implementation"] = attn_impl
+        try:
+            self._aligner = Qwen3ForcedAligner.from_pretrained(model, **kwargs)
+        except TypeError:
+            if "attn_implementation" not in kwargs:
+                raise
+            kwargs.pop("attn_implementation")
+            self._aligner = Qwen3ForcedAligner.from_pretrained(model, **kwargs)
 
     def align(
         self,
