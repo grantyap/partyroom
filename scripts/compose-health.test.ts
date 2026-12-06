@@ -97,24 +97,39 @@ test("metadata worker uses explicit CPU/CUDA modes and native Metal in Mac mode"
   const baseWake = parseWakeUrls(
     extractDefault(base.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS),
   );
+  const baseDeployWake = parseWakeUrls(
+    extractDefault(base.services["backend-deploy"].environment.ACTIVITY_WORKER_WAKE_URLS),
+  );
   const macWake = parseWakeUrls(
     extractDefault(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS),
   );
-  expect(Object.fromEntries(baseWake)).toEqual({
+  const macDeployWake = parseWakeUrls(
+    extractDefault(mac.services["backend-deploy"].environment.ACTIVITY_WORKER_WAKE_URLS),
+  );
+  const expectedBaseWake = {
     media: ["http://media-worker:4100/wake"],
     stems: ["http://stem-worker:4200/wake"],
     lyrics: ["http://lyrics-worker:4300/wake"],
     annotations: ["http://annotations-worker:4400/wake"],
     metadata: ["http://metadata-worker:4500/wake"],
-  });
-  expect(Object.fromEntries(macWake)).toEqual({
+  };
+  const expectedMacWake = {
     media: ["http://media-worker:4100/wake"],
     stems: ["http://host.docker.internal:4200/wake"],
     lyrics: ["http://host.docker.internal:4300/wake"],
     annotations: ["http://annotations-worker:4400/wake"],
     metadata: ["http://host.docker.internal:4500/wake"],
-  });
+  };
+  expect(Object.fromEntries(baseWake)).toEqual(expectedBaseWake);
+  expect(Object.fromEntries(baseDeployWake)).toEqual(expectedBaseWake);
+  expect(Object.fromEntries(macWake)).toEqual(expectedMacWake);
+  expect(Object.fromEntries(macDeployWake)).toEqual(expectedMacWake);
   expect(parseWakeUrls("http://host.docker.internal:4300/wake").size).toBe(0);
+
+  const deployConvex = await Bun.file(new URL("./deploy-convex.sh", import.meta.url)).text();
+  expect(deployConvex).toContain("ACTIVITY_WORKER_WAKE_URLS");
+  const devSetup = await Bun.file(new URL("./dev-setup.ts", import.meta.url)).text();
+  expect(devSetup).toContain("ACTIVITY_WORKER_WAKE_URLS");
 });
 
 test("Mac Compose stack profiles out all host-native workers and wires dev:mac scripts", async () => {

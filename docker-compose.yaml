@@ -107,6 +107,7 @@ services:
       RESEND_TEST_MODE: ${RESEND_TEST_MODE:-true}
       ACTIVITY_WORKER_TOKEN: ${ACTIVITY_WORKER_TOKEN:?}
       WORKER_SIGNING_SECRET: ${WORKER_SIGNING_SECRET:?}
+      ACTIVITY_WORKER_WAKE_URLS: ${ACTIVITY_WORKER_WAKE_URLS:-media=http://media-worker:4100/wake,stems=http://stem-worker:4200/wake,lyrics=http://lyrics-worker:4300/wake,annotations=http://annotations-worker:4400/wake,metadata=http://metadata-worker:4500/wake}
     volumes:
       - data:/convex/data:ro
     depends_on:

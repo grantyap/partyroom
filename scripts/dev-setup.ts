@@ -88,10 +88,20 @@ chmodSync(envFile, 0o600);
 console.log("Updated packages/backend/.env.local with this backend's admin key.");
 
 delete process.env.CONVEX_DEPLOYMENT;
+const wakeUrls = spawnSync(
+  "docker",
+  [...compose, "exec", "-T", "backend", "printenv", "ACTIVITY_WORKER_WAKE_URLS"],
+  { cwd: root, encoding: "utf8" },
+);
+if (wakeUrls.error) throw wakeUrls.error;
+const wakeUrlValue = wakeUrls.status === 0 ? wakeUrls.stdout.trim() : "";
 run(
   "bunx",
   ["convex", "env", "set", "--force"],
   backend,
   `${[...settings, ...workerSettings, ...billingSettings, ...emailSettings].join("\n")}\n`,
 );
+if (wakeUrlValue) {
+  run("bunx", ["convex", "env", "set", "ACTIVITY_WORKER_WAKE_URLS", wakeUrlValue], backend);
+}
 run("bunx", ["convex", "dev", "--once", "--env-file", ".env.local"], backend);
