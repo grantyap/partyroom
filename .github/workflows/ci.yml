@@ -37,6 +37,11 @@ jobs:
         run: |
           bun run generate:activities
           git diff --exit-code -- apps/*/app/activities_generated.py packages/media-activities/generated/contracts.json
+      - name: Generated Convex types stay committed
+        run: |
+          bun run generate:convex
+          git diff --exit-code -- packages/backend/convex/_generated packages/activities/component/_generated
+          test -z "$(git ls-files --others --exclude-standard -- packages/backend/convex/_generated packages/activities/component/_generated)"
 
   python:
     name: Python tests (${{ matrix.project }})
