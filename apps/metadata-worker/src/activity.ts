@@ -14,7 +14,7 @@ export const processResultSchema = z.object({
     trackName: z.string().trim().min(1).max(200).optional(),
   }),
   inference: z.object({
-    device: z.enum(["cpu", "metal", "cuda"]),
+    device: z.enum(["cpu", "metal", "cuda", "vulkan"]),
     model: z.string(),
     sizeBytes: z.number().positive(),
     gpuBytes: z.number().nonnegative(),

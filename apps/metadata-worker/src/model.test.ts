@@ -4,7 +4,7 @@ import { createHealthHandler } from "./server";
 import { extractMetadataActivity, inferenceCommand } from "./activity";
 import type { ActivityContext } from "@partyroom/activity-worker";
 import { spawn } from "node:child_process";
-import { stopModelProcess } from "./inference";
+import { ollamaProcessEnv, stopModelProcess } from "./inference";
 
 afterEach(() => {
   mock.restore();
@@ -18,13 +18,30 @@ const completion = (output: unknown, done_reason = "stop") =>
 test("GPU modes fail instead of silently using CPU", () => {
   expect(() => validateDevice("metal", "linux", "x64")).toThrow("Apple Silicon");
   expect(() => validateDevice("cuda", "darwin", "arm64")).toThrow("Linux");
+  expect(() => validateDevice("vulkan", "darwin", "arm64")).toThrow("Linux");
+  expect(validateDevice("vulkan", "linux", "x64")).toBe("vulkan");
   expect(() => validateDevice("auto")).toThrow();
-  for (const device of ["metal", "cuda"] as const) {
+  for (const device of ["metal", "cuda", "vulkan"] as const) {
     expect(() => loadedModel(running(0), device)).toThrow("loaded on CPU");
     expect(loadedModel(running(800_000_000), device).device).toBe(device);
   }
   expect(() => loadedModel({ models: [] }, "metal")).toThrow("not loaded");
   expect(() => loadedModel(running(1), "cpu")).toThrow("unexpectedly");
+});
+
+test("Ollama process env enables Vulkan and iGPU only in vulkan mode", () => {
+  const vulkanEnv = ollamaProcessEnv("vulkan", "/models", {});
+  expect(vulkanEnv.OLLAMA_VULKAN).toBe("1");
+  expect(vulkanEnv.OLLAMA_IGPU_ENABLE).toBe("1");
+
+  const vulkanExplicitEnv = ollamaProcessEnv("vulkan", "/models", { OLLAMA_IGPU_ENABLE: "0" });
+  expect(vulkanExplicitEnv.OLLAMA_IGPU_ENABLE).toBe("0");
+
+  for (const device of ["cpu", "cuda", "metal"] as const) {
+    const env = ollamaProcessEnv(device, "/models", {});
+    expect(env.OLLAMA_VULKAN).toBe("0");
+    expect(env.OLLAMA_IGPU_ENABLE).toBeUndefined();
+  }
 });
 
 test("extraction is bounded, non-thinking, structured and requests GPU layers", async () => {

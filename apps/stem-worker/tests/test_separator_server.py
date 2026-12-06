@@ -13,6 +13,8 @@ from unittest.mock import patch
 from app.separator_server import (
     _enable_concurrent_audio_writes,
     _install_mlx_progress,
+    _install_pytorch_mdx_onnx_loader,
+    _onnx_runtime_mode,
     _progress_iterator,
     _separator_options,
     _skip_unused_audio_separator_match_pass,
@@ -68,6 +70,89 @@ class SeparatorServerTest(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "STEM_MDX_OVERLAP"),
         ):
             _separator_options(Path(directory) / "models", Path(directory) / "output")
+
+    def test_validates_onnx_runtime_mode(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("STEM_ONNX_RUNTIME", None)
+            self.assertEqual(_onnx_runtime_mode(), "onnxruntime")
+        with patch.dict(os.environ, {"STEM_ONNX_RUNTIME": "pytorch"}):
+            self.assertEqual(_onnx_runtime_mode(), "pytorch")
+        with patch.dict(os.environ, {"STEM_ONNX_RUNTIME": "rocm"}):
+            with self.assertRaisesRegex(ValueError, "STEM_ONNX_RUNTIME"):
+                _onnx_runtime_mode()
+
+    def test_pytorch_mdx_onnx_loader_converts_on_gpu_and_refuses_cpu(self):
+        from audio_separator.separator.architectures.mdx_separator import MDXSeparator
+
+        original = MDXSeparator.load_model
+        autocast_calls = []
+
+        class FakeAutocast:
+            def __init__(self, *, device_type, dtype):
+                autocast_calls.append((device_type, dtype))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        class FakeOutput:
+            def float(self):
+                return "fp32-output"
+
+        class FakeTorchModel:
+            def __init__(self):
+                self.device = None
+                self.eval_called = False
+
+            def to(self, device):
+                self.device = device
+                return self
+
+            def eval(self):
+                self.eval_called = True
+                return self
+
+            def __call__(self, _spek):
+                return FakeOutput()
+
+        fake_model = FakeTorchModel()
+        fake_onnx = SimpleNamespace(load=lambda path: ("loaded", path))
+        fake_o2t = SimpleNamespace(convert=lambda _model: fake_model)
+        fake_torch = SimpleNamespace(
+            version=SimpleNamespace(hip="6.4.43484"),
+            float16="float16",
+            autocast=FakeAutocast,
+            cuda=SimpleNamespace(is_available=lambda: True),
+        )
+        try:
+            _install_pytorch_mdx_onnx_loader()
+            with patch.dict(
+                sys.modules,
+                {"onnx": fake_onnx, "onnx2torch": fake_o2t, "torch": fake_torch},
+            ):
+                gpu_sep = SimpleNamespace(
+                    model_path="/models/Kim_Vocal_2.onnx",
+                    torch_device=SimpleNamespace(type="cuda"),
+                    use_autocast=True,
+                )
+                MDXSeparator.load_model(gpu_sep)
+                self.assertTrue(gpu_sep.uses_pytorch_inference)
+                self.assertEqual(gpu_sep.onnx_execution_provider, ["PyTorchROCm"])
+                self.assertTrue(fake_model.eval_called)
+                self.assertEqual(gpu_sep.model_run("spek"), "fp32-output")
+                self.assertEqual(autocast_calls, [("cuda", "float16")])
+
+                cpu_sep = SimpleNamespace(
+                    model_path="/models/Kim_Vocal_2.onnx",
+                    torch_device=SimpleNamespace(type="cpu"),
+                    use_autocast=False,
+                )
+                with self.assertRaisesRegex(RuntimeError, "refusing to fall back to CPU"):
+                    MDXSeparator.load_model(cpu_sep)
+        finally:
+            MDXSeparator.load_model = original
 
     def test_skips_discarded_match_mix_pass(self):
         from audio_separator.separator.architectures.mdx_separator import MDXSeparator

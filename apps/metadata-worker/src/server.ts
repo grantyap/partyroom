@@ -46,7 +46,7 @@ class WarmOllamaRuntime {
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) {
       return;
     }
-    this.child = await startOllamaProcess(signal);
+    this.child = await startOllamaProcess(signal, this.device);
   }
 
   async reset() {

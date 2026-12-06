@@ -10,7 +10,7 @@ export const inputSchema = z.object({
   artistName: z.string().trim().min(1).max(200).optional(),
 });
 export type MetadataInput = z.infer<typeof inputSchema>;
-export type Device = "cpu" | "metal" | "cuda";
+export type Device = "cpu" | "metal" | "cuda" | "vulkan";
 const outputSchema = z
   .object({
     artistName: z.string().trim().min(1).max(200).nullable(),
@@ -23,14 +23,17 @@ export function validateDevice(
   platform = process.platform,
   arch = process.arch,
 ): Device {
-  if (device !== "cpu" && device !== "metal" && device !== "cuda") {
-    throw new Error("METADATA_DEVICE must be cpu, metal, or cuda");
+  if (device !== "cpu" && device !== "metal" && device !== "cuda" && device !== "vulkan") {
+    throw new Error("METADATA_DEVICE must be cpu, metal, cuda, or vulkan");
   }
   if (device === "metal" && (platform !== "darwin" || arch !== "arm64")) {
     throw new Error("Metal metadata inference requires an Apple Silicon Mac");
   }
   if (device === "cuda" && platform !== "linux") {
     throw new Error("CUDA metadata inference requires Linux with NVIDIA GPU access");
+  }
+  if (device === "vulkan" && platform !== "linux") {
+    throw new Error("Vulkan metadata inference requires Linux with GPU device access");
   }
   return device;
 }

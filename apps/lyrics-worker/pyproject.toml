@@ -23,6 +23,11 @@ cu128 = [
   "torch==2.9.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
   "torchaudio==2.9.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
+rocm64 = [
+  "pytorch-triton-rocm==3.5.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "torch==2.9.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "torchaudio==2.9.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 
 [dependency-groups]
 mac = [
@@ -35,6 +40,7 @@ conflicts = [
   [
     { extra = "cpu" },
     { extra = "cu128" },
+    { extra = "rocm64" },
   ],
 ]
 
@@ -48,13 +54,21 @@ name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
+[[tool.uv.index]]
+name = "pytorch-rocm64"
+url = "https://download.pytorch.org/whl/rocm6.4"
+explicit = true
+
 [tool.uv.sources]
 partyroom-activity-worker = { path = "../../packages/activity-worker-python" }
 torch = [
   { index = "pytorch-cpu", extra = "cpu" },
   { index = "pytorch-cu128", extra = "cu128" },
+  { index = "pytorch-rocm64", extra = "rocm64" },
 ]
 torchaudio = [
   { index = "pytorch-cpu", extra = "cpu" },
   { index = "pytorch-cu128", extra = "cu128" },
+  { index = "pytorch-rocm64", extra = "rocm64" },
 ]
+pytorch-triton-rocm = { index = "pytorch-rocm64", extra = "rocm64" }

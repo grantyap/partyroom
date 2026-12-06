@@ -10,6 +10,7 @@ import {
   ollama,
   OLLAMA_URL,
   validateDevice,
+  type Device,
 } from "./model";
 
 export async function stopModelProcess(child: ChildProcess) {
@@ -35,7 +36,29 @@ export async function stopModelProcess(child: ChildProcess) {
   }
 }
 
-export async function startOllamaProcess(signal: AbortSignal): Promise<ChildProcess> {
+export function ollamaProcessEnv(
+  device: Device,
+  models: string,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  return {
+    ...baseEnv,
+    OLLAMA_HOST: OLLAMA_URL,
+    OLLAMA_MODELS: models,
+    OLLAMA_NO_CLOUD: "1",
+    OLLAMA_VULKAN: device === "vulkan" ? "1" : "0",
+    ...(device === "vulkan"
+      ? { OLLAMA_IGPU_ENABLE: baseEnv.OLLAMA_IGPU_ENABLE ?? "1" }
+      : {}),
+    OLLAMA_NUM_PARALLEL: "1",
+    OLLAMA_MAX_LOADED_MODELS: "1",
+  };
+}
+
+export async function startOllamaProcess(
+  signal: AbortSignal,
+  device: Device = "cpu",
+): Promise<ChildProcess> {
   const binary = Bun.which("ollama");
   if (!binary) throw new Error("Ollama is required");
   signal.throwIfAborted();
@@ -50,15 +73,7 @@ export async function startOllamaProcess(signal: AbortSignal): Promise<ChildProc
   await mkdir(models, { recursive: true });
   const child = spawn(binary, ["serve"], {
     detached: true,
-    env: {
-      ...process.env,
-      OLLAMA_HOST: OLLAMA_URL,
-      OLLAMA_MODELS: models,
-      OLLAMA_NO_CLOUD: "1",
-      OLLAMA_VULKAN: "0",
-      OLLAMA_NUM_PARALLEL: "1",
-      OLLAMA_MAX_LOADED_MODELS: "1",
-    },
+    env: ollamaProcessEnv(device, models),
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout?.pipe(process.stderr);
@@ -94,8 +109,12 @@ export async function ensureModelAvailable(signal: AbortSignal) {
   }
 }
 
-export async function withOllama<T>(operation: () => Promise<T>, signal: AbortSignal) {
-  const child = await startOllamaProcess(signal);
+export async function withOllama<T>(
+  operation: () => Promise<T>,
+  signal: AbortSignal,
+  device: Device = "cpu",
+) {
+  const child = await startOllamaProcess(signal, device);
   const cancelled = () => {
     void stopModelProcess(child);
   };
@@ -116,38 +135,42 @@ async function main() {
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.once(signal, () => controller.abort());
-  const result = await withOllama(async () => {
-    if (mode === "prepare") {
-      const available = z
-        .object({ models: z.array(z.object({ name: z.string() })) })
-        .parse(await ollama("/api/tags", undefined, 8_000, controller.signal));
-      if (!available.models.some(({ name }) => name === MODEL)) {
-        await ollama("/api/pull", { model: MODEL, stream: false }, 600_000, controller.signal);
+  const result = await withOllama(
+    async () => {
+      if (mode === "prepare") {
+        const available = z
+          .object({ models: z.array(z.object({ name: z.string() })) })
+          .parse(await ollama("/api/tags", undefined, 8_000, controller.signal));
+        if (!available.models.some(({ name }) => name === MODEL)) {
+          await ollama("/api/pull", { model: MODEL, stream: false }, 600_000, controller.signal);
+        }
+        return { model: MODEL };
       }
-      return { model: MODEL };
-    }
-    const input =
-      mode === "verify"
-        ? { title: "Example Artist - Example Song" }
-        : inputSchema.parse(JSON.parse(process.argv[3] ?? "null"));
-    const output = await extractMetadata(
-      input,
-      device,
-      mode === "verify" ? 90_000 : 20_000,
-      controller.signal,
-    );
-    const inference = loadedModel(
-      await ollama("/api/ps", undefined, 1_000, controller.signal),
-      device,
-    );
-    return {
-      metadata: {
-        ...(output.artistName ? { artistName: output.artistName } : {}),
-        ...(output.trackName ? { trackName: output.trackName } : {}),
-      },
-      inference,
-    };
-  }, controller.signal);
+      const input =
+        mode === "verify"
+          ? { title: "Example Artist - Example Song" }
+          : inputSchema.parse(JSON.parse(process.argv[3] ?? "null"));
+      const output = await extractMetadata(
+        input,
+        device,
+        mode === "verify" ? 90_000 : 20_000,
+        controller.signal,
+      );
+      const inference = loadedModel(
+        await ollama("/api/ps", undefined, 1_000, controller.signal),
+        device,
+      );
+      return {
+        metadata: {
+          ...(output.artistName ? { artistName: output.artistName } : {}),
+          ...(output.trackName ? { trackName: output.trackName } : {}),
+        },
+        inference,
+      };
+    },
+    controller.signal,
+    device,
+  );
   console.log(JSON.stringify(result));
 }
 

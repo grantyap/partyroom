@@ -40,6 +40,8 @@ IMPORT_TO_DISTRIBUTIONS: dict[str, tuple[str, ...]] = {
     "audio_separator": ("audio-separator",),
     "mlx_audio_separator": ("mlx-audio-separator",),
     "mlx_qwen3_asr": ("mlx-qwen3-asr",),
+    "onnx": ("onnx", "onnx-weekly"),
+    "onnx2torch": ("onnx2torch", "onnx2torch-py313"),
     "onnxruntime": ("onnxruntime", "onnxruntime-gpu"),
     "partyroom_activity_worker": ("partyroom-activity-worker",),
     "qwen_asr": ("qwen-asr",),
@@ -52,8 +54,10 @@ EXCLUDED_IMPORTS: dict[tuple[str, str], frozenset[str]] = {
     ("apps/lyrics-worker", "macos-arm64"): frozenset({"qwen_asr", "torch"}),
     ("apps/lyrics-worker", "linux-cpu"): frozenset({"mlx_qwen3_asr"}),
     ("apps/lyrics-worker", "linux-cu128"): frozenset({"mlx_qwen3_asr"}),
+    ("apps/lyrics-worker", "linux-rocm64"): frozenset({"mlx_qwen3_asr"}),
     ("apps/stem-worker", "macos-arm64"): frozenset({"onnxruntime", "torch"}),
     ("apps/stem-worker", "linux-nvidia"): frozenset({"mlx", "mlx_audio_separator"}),
+    ("apps/stem-worker", "linux-amd"): frozenset({"mlx", "mlx_audio_separator"}),
 }
 
 # Packages invoked via CLI (e.g. `python -m uvicorn`) or required at startup
@@ -69,8 +73,10 @@ EXPECTED_BACKEND_IMPORTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("apps/lyrics-worker", "macos-arm64"): ("mlx_qwen3_asr", "soxr", "soundfile"),
     ("apps/lyrics-worker", "linux-cpu"): ("qwen_asr", "torch", "soxr", "soundfile"),
     ("apps/lyrics-worker", "linux-cu128"): ("qwen_asr", "torch", "soxr", "soundfile"),
+    ("apps/lyrics-worker", "linux-rocm64"): ("qwen_asr", "torch", "soxr", "soundfile"),
     ("apps/stem-worker", "macos-arm64"): ("mlx", "mlx_audio_separator", "audio_separator"),
     ("apps/stem-worker", "linux-nvidia"): ("audio_separator", "onnxruntime", "torch"),
+    ("apps/stem-worker", "linux-amd"): ("audio_separator", "onnx", "onnx2torch", "torch"),
 }
 
 
@@ -86,8 +92,10 @@ WORKER_PROFILES: tuple[WorkerProfile, ...] = (
     WorkerProfile("apps/lyrics-worker", "macos-arm64", ("--group", "mac"), MACOS_ARM64_ENV),
     WorkerProfile("apps/lyrics-worker", "linux-cpu", ("--extra", "cpu"), LINUX_X86_64_ENV),
     WorkerProfile("apps/lyrics-worker", "linux-cu128", ("--extra", "cu128"), LINUX_X86_64_ENV),
+    WorkerProfile("apps/lyrics-worker", "linux-rocm64", ("--extra", "rocm64"), LINUX_X86_64_ENV),
     WorkerProfile("apps/stem-worker", "macos-arm64", ("--group", "mac"), MACOS_ARM64_ENV),
     WorkerProfile("apps/stem-worker", "linux-nvidia", ("--extra", "nvidia"), LINUX_X86_64_ENV),
+    WorkerProfile("apps/stem-worker", "linux-amd", ("--extra", "amd"), LINUX_X86_64_ENV),
     WorkerProfile("apps/annotations-worker", "linux-cpu", (), LINUX_X86_64_ENV),
 )
 

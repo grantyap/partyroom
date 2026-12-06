@@ -2,8 +2,13 @@ import { spawnSync } from "node:child_process";
 
 const requestedMode = process.argv[2];
 
-if (requestedMode !== "docker" && requestedMode !== "mac" && requestedMode !== "nvidia") {
-  console.error("Expected development mode to be `docker`, `mac`, or `nvidia`.");
+if (
+  requestedMode !== "docker" &&
+  requestedMode !== "mac" &&
+  requestedMode !== "nvidia" &&
+  requestedMode !== "amd"
+) {
+  console.error("Expected development mode to be `docker`, `mac`, `nvidia`, or `amd`.");
   process.exit(1);
 }
 
@@ -65,6 +70,7 @@ if (runningMode !== requestedMode) {
     docker: "`dev` mode",
     mac: "`dev:mac` mode",
     nvidia: "`dev:nvidia` mode",
+    amd: "`dev:amd` mode",
   };
   const runningDescription = modeDescriptions[runningMode] ?? "an older, untagged mode";
   const requestedDescription = modeDescriptions[requestedMode].replace(" mode", "");

@@ -6,7 +6,12 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const backend = resolve(root, "packages/backend");
 const envFile = resolve(backend, ".env.local");
-const modes = { docker: "", mac: "docker-compose.mac.yaml", nvidia: "docker-compose.nvidia.yaml" };
+const modes = {
+  docker: "",
+  mac: "docker-compose.mac.yaml",
+  nvidia: "docker-compose.nvidia.yaml",
+  amd: "docker-compose.amd.yaml",
+};
 const existing = spawnSync(
   "docker",
   [
@@ -31,7 +36,7 @@ const inspected = container
   : undefined;
 if (inspected && inspected.status !== 0) process.exit(inspected.status ?? 1);
 const mode = process.argv[2] ?? inspected?.stdout.trim() ?? "docker";
-if (!(mode in modes)) throw new Error("Expected setup mode to be docker, mac, or nvidia");
+if (!(mode in modes)) throw new Error("Expected setup mode to be docker, mac, nvidia, or amd");
 const compose = ["compose", "-f", "docker-compose.yaml", "-f", "docker-compose.dev.yaml"];
 if (modes[mode as keyof typeof modes]) compose.push("-f", modes[mode as keyof typeof modes]);
 
