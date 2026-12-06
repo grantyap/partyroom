@@ -11,11 +11,24 @@ verifies generated activity contracts, and runs Python unittest suites with Pyth
 3.12 and frozen uv dependencies. The lyrics job uses CPU dependencies. Model
 inference is mocked in unit tests; no model downloads or GPU are needed.
 
-Production web and backend-deploy images are built independently on Linux. The
+All standard production images (`web`, `backend-deploy`, `media-worker`,
+`annotations-worker`, `stem-worker`, `lyrics-worker`, and `metadata-worker`) are
+built independently on Linux with in-container runtime smoke or unit tests. The
 web image is also started and its login page rendered without source mounts.
 Public build URLs are test fixtures, never production secrets. Bun is pinned to
 1.4.4 in CI, packageManager, and every Bun Docker stage: 1.4.2 attempts to rewrite
 the current workpool dependency resolution and rejects the frozen lockfile.
+
+Accelerator deployability across CPU, Apple Silicon (MLX), NVIDIA (CUDA 12.8),
+and AMD (ROCm 6.4 / Vulkan) is checked by:
+- `scripts/compose-health.test.ts` (merged `docker compose config` resolution and
+  4-mode dev script/Turbo/Dockerfile parity),
+- `scripts/test_worker_dependencies.py` (locked import parity across all 8 Python
+  worker platform/accelerator profiles),
+- `python-mac` (`macos-15` `uv sync --frozen --group mac` and MLX unit tests), and
+- `gpu-deployability` (`docker buildx build --check` on NVIDIA/AMD Dockerfiles and
+  `uv sync --frozen --dry-run` for CUDA/ROCm extras, avoiding multi-GB GPU wheel
+  downloads on GitHub-hosted runners).
 
 `Crash recovery` runs daily at 08:30 UTC on the default branch, or manually on a
 selected branch. It runs the existing restart harness against a disposable Convex
