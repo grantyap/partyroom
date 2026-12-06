@@ -1,5 +1,22 @@
 # Agent instructions
 
+## Local development stack
+
+- Match the `bun run dev:*` and `bun run dev:setup <mode>` variant to the host's
+  accelerator instead of defaulting to plain `bun run dev` (which runs CPU-only
+  Docker workers):
+  - **Apple Silicon macOS (Metal / MLX)**: `bun run dev:setup mac`, then `bun run dev:mac`
+  - **Linux / WSL 2 with NVIDIA GPU (CUDA)**: `bun run dev:setup nvidia`, then `bun run dev:nvidia`
+  - **Linux with AMD GPU (`/dev/kfd` + `/dev/dri`, ROCm / Vulkan)**: `bun run dev:setup amd`, then `bun run dev:amd`
+  - **CPU-only hosts**: `bun run dev:setup`, then `bun run dev`
+- Append `:build` when Dockerfiles or worker dependencies changed, and `:host`
+  when Vite must be reachable on the LAN (e.g. `bun run dev:amd:build`,
+  `bun run dev:mac:host`).
+- Before starting or switching modes, check if a `partyroom` stack is already
+  running (`partyroom.dev.mode` label on the `backend` container). Only run one
+  active full dev stack across all checkouts/worktrees, and run
+  `bun run dev:down` before switching modes.
+
 ## Generated files
 
 - Whenever you add, remove, rename, or change files under
