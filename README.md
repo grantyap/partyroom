@@ -85,7 +85,7 @@ This starts the backend, updates `CONVEX_SELF_HOSTED_ADMIN_KEY` in
 `packages/backend/.env.local`, applies the function settings from both that
 file and the root `.env`, and pushes the functions. It does not print the admin
 key.
-Pass `mac` or `nvidia` on a fresh setup for that development mode, for example
+Pass `mac`, `nvidia`, or `amd` on a fresh setup for that development mode, for example
 `bun run dev:setup mac`. Later runs keep the mode of the existing backend.
 
 Everything else, including local ports, worker addresses, resource limits, and
@@ -175,6 +175,44 @@ The NVIDIA images use CUDA 12.8 PyTorch packages. The host does not need the CUD
 but its NVIDIA driver must support the container's CUDA runtime. Docker Desktop GPU support on
 Windows requires the WSL 2 backend; native Windows containers are not supported by this setup.
 
+### AMD GPU (ROCm / Vulkan) deployment and development
+
+`docker-compose.amd.yaml` is an opt-in Linux overlay verified on Debian 13 with an AMD Ryzen 7
+7735HS / Radeon 680M iGPU (`gfx1035`) exposing `/dev/kfd` and `/dev/dri`:
+
+- **`metadata-worker`**: uses the existing `ollama/ollama` image with Vulkan (`METADATA_DEVICE=vulkan`,
+  `OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`) over `/dev/dri` and fails fast if the model loads on CPU.
+- **`stem-worker`**: builds `apps/stem-worker/Dockerfile.amd` with PyTorch ROCm 6.4 over `/dev/kfd`
+  and `/dev/dri` and executes `.onnx` MDX models on GPU via `onnx2torch` (`STEM_ONNX_RUNTIME=pytorch`,
+  `STEM_USE_AUTOCAST=true`).
+- **`lyrics-worker`**: builds `apps/lyrics-worker/Dockerfile` with `PYTORCH_ACCELERATOR=rocm64`
+  over `/dev/kfd` and `/dev/dri` (`LYRICS_DEVICE=cuda:0`). Set `LYRICS_DEVICE=cpu` and
+  `LYRICS_HIP_VISIBLE_DEVICES=-1` to fall back to CPU explicitly.
+- **`media-worker` and `annotations-worker`**: remain explicitly CPU-only (video is stream-copied
+  without transcoding, and SwiftF0 melody extraction is lightweight CPU inference).
+
+Both ROCm workers run `python3 -m app.amd_check` on startup, executing a small GPU kernel check so
+missing `/dev/kfd`, `/dev/dri`, or architecture overrides fail fast instead of crashing mid-job.
+RDNA 2 APUs (`gfx1035`) default to `AMD_HSA_OVERRIDE_GFX_VERSION=10.3.0` and
+`AMD_MIOPEN_FIND_MODE=FAST`. Override `AMD_HSA_OVERRIDE_GFX_VERSION` for other AMD GPUs if needed.
+All three ML workers share the `ml_runtime:/resource-lock` file lock and optional
+`ML_WORKER_CGROUP_PARENT` budget, and release stem/lyrics models between jobs by default.
+
+For production / Coolify deployments using the AMD overlay:
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.amd.yaml up -d --build
+```
+
+For local AMD development:
+
+```bash
+bun run dev:amd
+```
+
+Use `bun run dev:amd:host`, `bun run dev:amd:build`, or `bun run dev:amd:host:build` as in NVIDIA
+mode.
+
 To stop the local containers without deleting their data:
 
 ```bash
@@ -188,7 +226,7 @@ bun run dev:reset
 ```
 
 This removes the Convex database and downloaded model volumes. Run
-`bun run dev:setup` again (or `bun run dev:setup mac` / `nvidia` for that mode)
+`bun run dev:setup` again (or `bun run dev:setup mac` / `nvidia` / `amd` for that mode)
 to generate and save the replacement admin key, restore the function settings,
 and push the functions.
 
@@ -371,6 +409,10 @@ partyroom/
 - `bun run dev:nvidia:build`: Rebuild Compose images and start NVIDIA mode
 - `bun run dev:nvidia:host`: Start NVIDIA mode and expose Vite on the local network
 - `bun run dev:nvidia:host:build`: Rebuild Compose images and start exposed NVIDIA mode
+- `bun run dev:amd`: Start AMD GPU mode using existing Compose images
+- `bun run dev:amd:build`: Rebuild Compose images and start AMD GPU mode
+- `bun run dev:amd:host`: Start AMD GPU mode and expose Vite on the local network
+- `bun run dev:amd:host:build`: Rebuild Compose images and start exposed AMD GPU mode
 - `bun run build`: Build all applications
 - `bun run dev:web`: Start only the web application
 - `bun run dev:setup`: Setup and configure your Convex project

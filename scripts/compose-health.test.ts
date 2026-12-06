@@ -249,3 +249,165 @@ test("merged Mac Compose configuration resolves cleanly with only containerized 
     "queue-release",
   ]);
 });
+
+test("AMD Compose overlay wires verified GPU paths, resource controls, and explicit CPU workers", async () => {
+  const amd = Bun.YAML.parse(
+    await Bun.file(new URL("../docker-compose.amd.yaml", import.meta.url)).text(),
+  );
+  const rootPkg = await Bun.file(new URL("../package.json", import.meta.url)).json();
+
+  expect(amd.services.backend.labels["partyroom.dev.mode"]).toBe("amd");
+  expect(amd.volumes).toHaveProperty("ml_runtime");
+
+  // metadata-worker: Vulkan over /dev/dri with iGPU enabled and shared ML lock/cgroup
+  expect(amd.services["metadata-worker"].environment.METADATA_DEVICE).toBe(
+    "${METADATA_DEVICE:-vulkan}",
+  );
+  expect(amd.services["metadata-worker"].environment.OLLAMA_IGPU_ENABLE).toBe(
+    "${OLLAMA_IGPU_ENABLE:-1}",
+  );
+  expect(amd.services["metadata-worker"].devices).toContain("/dev/dri:/dev/dri");
+  expect(amd.services["metadata-worker"].volumes).toContain("ml_runtime:/resource-lock");
+  expect(amd.services["metadata-worker"].environment.ACTIVITY_PROCESS_LOCK_PATH).toBe(
+    "/resource-lock/model.lock",
+  );
+  expect(amd.services["metadata-worker"].cgroup_parent).toBe("${ML_WORKER_CGROUP_PARENT:-}");
+
+  // stem-worker: PyTorch ROCm 6.4 over /dev/kfd + /dev/dri using PyTorch ONNX inference
+  expect(amd.services["stem-worker"].build.dockerfile).toBe("apps/stem-worker/Dockerfile.amd");
+  expect(amd.services["stem-worker"].devices).toEqual(["/dev/kfd:/dev/kfd", "/dev/dri:/dev/dri"]);
+  expect(amd.services["stem-worker"].command.join(" ")).toContain("python3 -m app.amd_check");
+  expect(amd.services["stem-worker"].environment.STEM_ONNX_RUNTIME).toBe("pytorch");
+  expect(amd.services["stem-worker"].environment.HSA_OVERRIDE_GFX_VERSION).toBe(
+    "${AMD_HSA_OVERRIDE_GFX_VERSION:-10.3.0}",
+  );
+  expect(amd.services["stem-worker"].environment.MIOPEN_FIND_MODE).toBe(
+    "${AMD_MIOPEN_FIND_MODE:-FAST}",
+  );
+  expect(amd.services["stem-worker"].environment.STEM_KEEP_MODEL_WARM).toBe(
+    "${STEM_KEEP_MODEL_WARM:-false}",
+  );
+  expect(amd.services["stem-worker"].volumes).toContain("ml_runtime:/resource-lock");
+  expect(amd.services["stem-worker"].cgroup_parent).toBe("${ML_WORKER_CGROUP_PARENT:-}");
+
+  // lyrics-worker: PyTorch ROCm 6.4 over /dev/kfd + /dev/dri with explicit CPU fallback hook
+  expect(amd.services["lyrics-worker"].build.args.PYTORCH_ACCELERATOR).toBe("rocm64");
+  expect(amd.services["lyrics-worker"].devices).toEqual(["/dev/kfd:/dev/kfd", "/dev/dri:/dev/dri"]);
+  expect(amd.services["lyrics-worker"].command.join(" ")).toContain("python3 -m app.amd_check");
+  expect(amd.services["lyrics-worker"].environment.LYRICS_DEVICE).toBe("${LYRICS_DEVICE:-cuda:0}");
+  expect(amd.services["lyrics-worker"].environment.HSA_OVERRIDE_GFX_VERSION).toBe(
+    "${AMD_HSA_OVERRIDE_GFX_VERSION:-10.3.0}",
+  );
+  expect(amd.services["lyrics-worker"].environment.MIOPEN_FIND_MODE).toBe(
+    "${AMD_MIOPEN_FIND_MODE:-FAST}",
+  );
+  expect(amd.services["lyrics-worker"].environment.LYRICS_KEEP_MODEL_WARM).toBe(
+    "${LYRICS_KEEP_MODEL_WARM:-false}",
+  );
+  expect(amd.services["lyrics-worker"].environment.LYRICS_WORKER_CONCURRENCY).toBe(
+    "${LYRICS_WORKER_CONCURRENCY:-1}",
+  );
+  expect(amd.services["lyrics-worker"].volumes).toContain("ml_runtime:/resource-lock");
+  expect(amd.services["lyrics-worker"].cgroup_parent).toBe("${ML_WORKER_CGROUP_PARENT:-}");
+
+  // media-worker and annotations-worker stay explicitly CPU-only
+  expect(amd.services["media-worker"]).toBeUndefined();
+  expect(amd.services["annotations-worker"]).toBeUndefined();
+
+  // dev scripts wired for AMD mode
+  for (const script of [
+    "dev:amd",
+    "dev:amd:build",
+    "dev:amd:host",
+    "dev:amd:host:build",
+    "dev:infra:amd",
+    "dev:infra:amd:build",
+    "dev:require-mode:amd",
+  ]) {
+    expect(rootPkg.scripts[script]).toBeDefined();
+  }
+});
+
+test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async () => {
+  if (!Bun.which("docker")) {
+    return;
+  }
+  const baseEnv = {
+    ...process.env,
+    ACTIVITY_WORKER_TOKEN: "test-token",
+    BETTER_AUTH_SECRET: "test-secret",
+    CONVEX_CLOUD_ORIGIN: "http://localhost:3210",
+    CONVEX_SITE_ORIGIN: "http://localhost:3211",
+    NEXT_PUBLIC_DEPLOYMENT_URL: "http://localhost:3210",
+    ORIGIN: "http://localhost:3000",
+    PUBLIC_CONVEX_SITE_URL: "http://localhost:3211",
+    PUBLIC_CONVEX_URL: "http://localhost:3210",
+    PUBLIC_FEEDBACK_FORM_URL: "https://example.com/feedback",
+    WORKER_SIGNING_SECRET: "test-signing-secret",
+  };
+  const renderCompose = async (files: string[], extraEnv: Record<string, string> = {}) => {
+    const proc = Bun.spawn(
+      ["docker", "compose", ...files.flatMap((file) => ["-f", file]), "config"],
+      {
+        cwd: new URL("..", import.meta.url).pathname,
+        env: { ...baseEnv, ...extraEnv },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    return Bun.YAML.parse(stdout) as {
+      services: Record<string, Record<string, any>>;
+    };
+  };
+
+  // Base CPU stack stays untouched
+  const cpu = await renderCompose(["docker-compose.yaml"]);
+  expect(cpu.services["metadata-worker"]!.environment.METADATA_DEVICE).toBe("cpu");
+  expect(cpu.services["stem-worker"]!.build.dockerfile).toBe("apps/stem-worker/Dockerfile");
+  expect(cpu.services["lyrics-worker"]!.build.args).toBeUndefined();
+  expect(cpu.services["stem-worker"]!.devices).toBeUndefined();
+
+  // NVIDIA stack stays untouched
+  const nvidia = await renderCompose(["docker-compose.yaml", "docker-compose.nvidia.yaml"]);
+  expect(nvidia.services["metadata-worker"]!.environment.METADATA_DEVICE).toBe("cuda");
+  expect(nvidia.services["stem-worker"]!.build.dockerfile).toBe("apps/stem-worker/Dockerfile.nvidia");
+  expect(nvidia.services["lyrics-worker"]!.build.args.PYTORCH_ACCELERATOR).toBe("cu128");
+
+  // AMD production stack preserves limits, lock, cgroup_parent, and device mappings
+  const amdProd = await renderCompose(
+    ["docker-compose.yaml", "docker-compose.amd.yaml"],
+    { ML_WORKER_CGROUP_PARENT: "partyroom-ml.slice" },
+  );
+  expect(amdProd.services["metadata-worker"]!.environment.METADATA_DEVICE).toBe("vulkan");
+  expect(amdProd.services["metadata-worker"]!.environment.OLLAMA_IGPU_ENABLE).toBe("1");
+  expect(amdProd.services["metadata-worker"]!.cgroup_parent).toBe("partyroom-ml.slice");
+  expect(amdProd.services["metadata-worker"]!.mem_limit).toBe("2147483648");
+  expect(amdProd.services["stem-worker"]!.build.dockerfile).toBe("apps/stem-worker/Dockerfile.amd");
+  expect(amdProd.services["stem-worker"]!.environment.STEM_ONNX_RUNTIME).toBe("pytorch");
+  expect(amdProd.services["stem-worker"]!.environment.HSA_OVERRIDE_GFX_VERSION).toBe("10.3.0");
+  expect(amdProd.services["stem-worker"]!.environment.MIOPEN_FIND_MODE).toBe("FAST");
+  expect(amdProd.services["stem-worker"]!.cgroup_parent).toBe("partyroom-ml.slice");
+  expect(amdProd.services["stem-worker"]!.mem_limit).toBe("3221225472");
+  expect(amdProd.services["lyrics-worker"]!.build.args.PYTORCH_ACCELERATOR).toBe("rocm64");
+  expect(amdProd.services["lyrics-worker"]!.environment.LYRICS_DEVICE).toBe("cuda:0");
+  expect(amdProd.services["lyrics-worker"]!.environment.HSA_OVERRIDE_GFX_VERSION).toBe("10.3.0");
+  expect(amdProd.services["lyrics-worker"]!.cgroup_parent).toBe("partyroom-ml.slice");
+  expect(amdProd.services["lyrics-worker"]!.mem_limit).toBe("7516192768");
+  expect(amdProd.services["media-worker"]!.devices).toBeUndefined();
+  expect(amdProd.services["annotations-worker"]!.devices).toBeUndefined();
+
+  // AMD dev stack resolves cleanly alongside docker-compose.dev.yaml
+  const amdDev = await renderCompose([
+    "docker-compose.yaml",
+    "docker-compose.dev.yaml",
+    "docker-compose.amd.yaml",
+  ]);
+  expect(amdDev.services.backend!.labels["partyroom.dev.mode"]).toBe("amd");
+  expect(amdDev.services["metadata-worker"]!.ports).toBeDefined();
+});

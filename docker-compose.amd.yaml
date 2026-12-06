@@ -1,0 +1,73 @@
+# Opt-in AMD GPU Compose overlay (verified on Ryzen 7 7735HS / Radeon 680M gfx1035 on Debian 13).
+# - metadata-worker: Ollama Vulkan (RADV) over /dev/dri with OLLAMA_IGPU_ENABLE=1
+# - stem-worker: PyTorch ROCm 6.4 over /dev/kfd + /dev/dri using PyTorch ONNX inference (onnx2torch)
+# - lyrics-worker: PyTorch ROCm 6.4 over /dev/kfd + /dev/dri (set LYRICS_DEVICE=cpu for explicit CPU fallback)
+# - media-worker & annotations-worker: intentionally remain CPU-only from docker-compose.yaml
+#   (media-worker only stream-copies video and encodes audio; annotations-worker runs lightweight CPU SwiftF0).
+services:
+  metadata-worker:
+    cgroup_parent: ${ML_WORKER_CGROUP_PARENT:-}
+    volumes:
+      - ml_runtime:/resource-lock
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      METADATA_DEVICE: ${METADATA_DEVICE:-vulkan}
+      OLLAMA_IGPU_ENABLE: ${OLLAMA_IGPU_ENABLE:-1}
+      ACTIVITY_PROCESS_LOCK_PATH: /resource-lock/model.lock
+
+  backend:
+    labels:
+      partyroom.dev.mode: amd
+
+  stem-worker:
+    cgroup_parent: ${ML_WORKER_CGROUP_PARENT:-}
+    volumes:
+      - ml_runtime:/resource-lock
+    build:
+      dockerfile: apps/stem-worker/Dockerfile.amd
+    command:
+      - sh
+      - -c
+      - python3 -m app.amd_check && exec python3 -m uvicorn app.main:app --host 0.0.0.0 --port 4200
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    environment:
+      STEM_BACKEND: audio-separator
+      STEM_ONNX_RUNTIME: pytorch
+      STEM_MDX_BATCH_SIZE: ${STEM_MDX_BATCH_SIZE:-1}
+      STEM_USE_AUTOCAST: ${STEM_USE_AUTOCAST:-true}
+      STEM_KEEP_MODEL_WARM: ${STEM_KEEP_MODEL_WARM:-false}
+      HSA_OVERRIDE_GFX_VERSION: ${AMD_HSA_OVERRIDE_GFX_VERSION:-10.3.0}
+      MIOPEN_FIND_MODE: ${AMD_MIOPEN_FIND_MODE:-FAST}
+      ACTIVITY_PROCESS_LOCK_PATH: ${ACTIVITY_PROCESS_LOCK_PATH:-/resource-lock/model.lock}
+
+  lyrics-worker:
+    cgroup_parent: ${ML_WORKER_CGROUP_PARENT:-}
+    volumes:
+      - ml_runtime:/resource-lock
+    build:
+      args:
+        PYTORCH_ACCELERATOR: rocm64
+    command:
+      - sh
+      - -c
+      - if [ "$${LYRICS_DEVICE}" != cpu ]; then python3 -m app.amd_check || exit 1; fi; exec python3 -m uvicorn app.main:app --host 0.0.0.0 --port 4300
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    environment:
+      LYRICS_DEVICE: ${LYRICS_DEVICE:-cuda:0}
+      HIP_VISIBLE_DEVICES: ${LYRICS_HIP_VISIBLE_DEVICES:-0}
+      HSA_OVERRIDE_GFX_VERSION: ${AMD_HSA_OVERRIDE_GFX_VERSION:-10.3.0}
+      MIOPEN_FIND_MODE: ${AMD_MIOPEN_FIND_MODE:-FAST}
+      OMP_NUM_THREADS: ${LYRICS_CPU_THREADS:-2}
+      MKL_NUM_THREADS: ${LYRICS_CPU_THREADS:-2}
+      LYRICS_INFERENCE_BATCH_SIZE: ${LYRICS_INFERENCE_BATCH_SIZE:-4}
+      LYRICS_KEEP_MODEL_WARM: ${LYRICS_KEEP_MODEL_WARM:-false}
+      ACTIVITY_PROCESS_LOCK_PATH: ${ACTIVITY_PROCESS_LOCK_PATH:-/resource-lock/model.lock}
+      LYRICS_WORKER_CONCURRENCY: ${LYRICS_WORKER_CONCURRENCY:-1}
+
+volumes:
+  ml_runtime:

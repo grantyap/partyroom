@@ -21,8 +21,8 @@ Stopped old deployments are allowed. Login rendering and the public session
 endpoint are also checked. No Docker environment values or credentials are logged.
 
 Keep the custom Coolify build/start commands on a stable project name when using
-the NVIDIA overlay; include `--project-name COOLIFY_APPLICATION_UUID` before
-`-f docker-compose.yaml -f docker-compose.nvidia.yaml`. Changing the project name
+a GPU overlay; include `--project-name COOLIFY_APPLICATION_UUID` before
+`-f docker-compose.yaml -f docker-compose.nvidia.yaml` (or `-f docker-compose.amd.yaml`). Changing the project name
 alone does not clean up existing projects. Inspect and stop confirmed old stacks
 without deleting their data volumes.
 

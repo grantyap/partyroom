@@ -17,6 +17,12 @@ nvidia = [
   "onnxruntime-gpu>=1.21,<1.27; sys_platform == 'linux' and platform_machine == 'x86_64'",
   "torch==2.9.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
+amd = [
+  "audio-separator[cpu]==0.44.5; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "pytorch-triton-rocm==3.5.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "torch==2.9.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "torchvision==0.24.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 
 [dependency-groups]
 mac = [
@@ -29,6 +35,7 @@ package = false
 conflicts = [
   [
     { extra = "nvidia" },
+    { extra = "amd" },
     { group = "mac" },
   ],
 ]
@@ -38,6 +45,18 @@ name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
+[[tool.uv.index]]
+name = "pytorch-rocm64"
+url = "https://download.pytorch.org/whl/rocm6.4"
+explicit = true
+
 [tool.uv.sources]
 partyroom-activity-worker = { path = "../../packages/activity-worker-python" }
-torch = { index = "pytorch-cu128", extra = "nvidia" }
+torch = [
+  { index = "pytorch-cu128", extra = "nvidia" },
+  { index = "pytorch-rocm64", extra = "amd" },
+]
+torchvision = [
+  { index = "pytorch-rocm64", extra = "amd" },
+]
+pytorch-triton-rocm = { index = "pytorch-rocm64", extra = "amd" }

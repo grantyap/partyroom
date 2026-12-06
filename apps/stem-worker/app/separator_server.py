@@ -75,6 +75,45 @@ def _skip_unused_audio_separator_match_pass() -> None:
     MDXSeparator.demix = demix
 
 
+def _onnx_runtime_mode() -> str:
+    mode = os.getenv("STEM_ONNX_RUNTIME", "onnxruntime").strip().lower()
+    if mode not in {"onnxruntime", "pytorch"}:
+        raise ValueError("STEM_ONNX_RUNTIME must be 'onnxruntime' or 'pytorch'")
+    return mode
+
+
+def _install_pytorch_mdx_onnx_loader() -> None:
+    """Run ONNX MDX models on the PyTorch GPU device (used for AMD ROCm)."""
+    from audio_separator.separator.architectures.mdx_separator import MDXSeparator
+
+    def load_model(self):
+        import onnx
+        import onnx2torch
+        import torch
+
+        if not torch.cuda.is_available() or getattr(self.torch_device, "type", None) != "cuda":
+            raise RuntimeError(
+                "STEM_ONNX_RUNTIME=pytorch requires an active PyTorch GPU device; "
+                "refusing to fall back to CPU."
+            )
+        self.uses_pytorch_inference = True
+        onnx_model = onnx.load(self.model_path)
+        torch_model = onnx2torch.convert(onnx_model).to(self.torch_device).eval()
+        self.onnx_execution_provider = (
+            ["PyTorchROCm"] if getattr(torch.version, "hip", None) else ["PyTorchCUDA"]
+        )
+        if getattr(self, "use_autocast", False):
+            def run_autocast(spek):
+                with torch.autocast(device_type="cuda", dtype=torch.float16):
+                    return torch_model(spek).float()
+
+            self.model_run = run_autocast
+        else:
+            self.model_run = torch_model
+
+    MDXSeparator.load_model = load_model
+
+
 def _enable_concurrent_audio_writes(separator, workers: int) -> None:
     """Queue audio-separator stem encodes and join them before it clears state."""
     if workers <= 1:
@@ -198,6 +237,8 @@ def main() -> None:
     else:
         _install_audio_separator_progress(reporting_tqdm)
         _skip_unused_audio_separator_match_pass()
+        if _onnx_runtime_mode() == "pytorch":
+            _install_pytorch_mdx_onnx_loader()
 
     try:
         separator, diagnostics = _create_separator(backend, model, model_dir, work_dir)
