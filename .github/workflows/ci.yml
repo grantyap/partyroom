@@ -73,6 +73,36 @@ jobs:
       - name: Mailpit smoke matching tests
         if: matrix.project == 'packages/activity-worker-python'
         run: .venv/bin/python -m unittest discover -s ../../scripts -p test_mailpit_smoke.py -v
+      - name: Cross-platform Python worker dependency parity tests
+        if: matrix.project == 'packages/activity-worker-python'
+        run: .venv/bin/python -m unittest discover -s ../../scripts -p test_worker_dependencies.py -v
+
+  python-mac:
+    name: Python tests macOS arm64 (${{ matrix.project }})
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: apps/lyrics-worker
+            args: --group mac
+          - project: apps/stem-worker
+            args: --group mac
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: 0.11.28
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --frozen ${{ matrix.args }}
+      - run: .venv/bin/python -m unittest discover -s tests -v
 
   images:
     name: Production image (${{ matrix.image }})
@@ -143,7 +173,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [javascript, python, images, e2e]
+    needs: [javascript, python, python-mac, images, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     env:

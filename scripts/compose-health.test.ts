@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { parseWakeUrls } from "../packages/backend/convex/activities/wakeUrls";
 
 const compose = Bun.YAML.parse(
   await Bun.file(new URL("../docker-compose.yaml", import.meta.url)).text(),
@@ -88,31 +89,148 @@ test("metadata worker uses explicit CPU/CUDA modes and native Metal in Mac mode"
   }
   expect(worker.scripts["dev:mac"]).toContain("METADATA_DEVICE=metal");
   expect(mac.services.backend.extra_hosts).toContain("host.docker.internal:host-gateway");
-  for (const raw of [
-    base.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS,
-    mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS,
-  ]) {
+  const extractDefault = (raw: string) => {
     const match = /^\$\{ACTIVITY_WORKER_WAKE_URLS:-(.+)\}$/.exec(raw);
     expect(match).not.toBeNull();
-    const entries = match![1]!.split(",");
-    expect(entries.length).toBe(5);
-    for (const entry of entries) {
-      expect(entry).toMatch(/^(media|stems|lyrics|annotations|metadata)=http:\/\/.+\/wake$/);
+    return match![1]!;
+  };
+  const baseWake = parseWakeUrls(
+    extractDefault(base.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS),
+  );
+  const macWake = parseWakeUrls(
+    extractDefault(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS),
+  );
+  expect(Object.fromEntries(baseWake)).toEqual({
+    media: ["http://media-worker:4100/wake"],
+    stems: ["http://stem-worker:4200/wake"],
+    lyrics: ["http://lyrics-worker:4300/wake"],
+    annotations: ["http://annotations-worker:4400/wake"],
+    metadata: ["http://metadata-worker:4500/wake"],
+  });
+  expect(Object.fromEntries(macWake)).toEqual({
+    media: ["http://media-worker:4100/wake"],
+    stems: ["http://host.docker.internal:4200/wake"],
+    lyrics: ["http://host.docker.internal:4300/wake"],
+    annotations: ["http://annotations-worker:4400/wake"],
+    metadata: ["http://host.docker.internal:4500/wake"],
+  });
+  expect(parseWakeUrls("http://host.docker.internal:4300/wake").size).toBe(0);
+});
+
+test("Mac Compose stack profiles out all host-native workers and wires dev:mac scripts", async () => {
+  const mac = Bun.YAML.parse(
+    await Bun.file(new URL("../docker-compose.mac.yaml", import.meta.url)).text(),
+  );
+  const rootPkg = await Bun.file(new URL("../package.json", import.meta.url)).json();
+
+  expect(mac.services.backend.labels["partyroom.dev.mode"]).toBe("mac");
+
+  const hostWorkers = [
+    {
+      service: "stem-worker",
+      profile: "docker-stem-worker",
+      port: "4200",
+      backendEnv: 'STEM_BACKEND: "mlx"',
+      scriptPath: "../apps/stem-worker/scripts/dev-macos.ts",
+    },
+    {
+      service: "lyrics-worker",
+      profile: "docker-lyrics-worker",
+      port: "4300",
+      backendEnv: 'LYRICS_BACKEND: "mlx"',
+      scriptPath: "../apps/lyrics-worker/scripts/dev-macos.ts",
+    },
+    {
+      service: "metadata-worker",
+      profile: "docker-metadata-worker",
+      port: "4500",
+      backendEnv: "METADATA_DEVICE=metal",
+      scriptPath: null,
+    },
+  ] as const;
+
+  for (const worker of hostWorkers) {
+    expect(mac.services[worker.service].profiles).toEqual([worker.profile]);
+    expect(rootPkg.scripts["dev:infra:mac"]).toContain(worker.service);
+    expect(rootPkg.scripts["dev:infra:mac:build"]).toContain(worker.service);
+
+    const pkg = await Bun.file(
+      new URL(`../apps/${worker.service}/package.json`, import.meta.url),
+    ).json();
+    for (const task of ["dev:mac", "dev:mac:build", "dev:mac:host", "dev:mac:host:build"]) {
+      expect(pkg.scripts[task]).toBeDefined();
+    }
+
+    if (worker.scriptPath) {
+      const script = await Bun.file(new URL(worker.scriptPath, import.meta.url)).text();
+      expect(script).toContain('"--group"');
+      expect(script).toContain('"mac"');
+      expect(script).toContain(worker.backendEnv);
+      expect(script).toContain(`"${worker.port}"`);
+    } else {
+      expect(pkg.scripts["dev:mac"]).toContain(`PORT=${worker.port}`);
+      expect(pkg.scripts["dev:mac"]).toContain(worker.backendEnv);
     }
   }
-  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
-    "media=http://media-worker:4100/wake",
+
+  for (const containerized of ["media-worker", "annotations-worker"]) {
+    expect(mac.services[containerized]).toBeUndefined();
+  }
+});
+
+test("merged Mac Compose configuration resolves cleanly with only containerized services", async () => {
+  if (!Bun.which("docker")) {
+    return;
+  }
+  const proc = Bun.spawn(
+    [
+      "docker",
+      "compose",
+      "-f",
+      "docker-compose.yaml",
+      "-f",
+      "docker-compose.dev.yaml",
+      "-f",
+      "docker-compose.mac.yaml",
+      "config",
+      "--services",
+    ],
+    {
+      cwd: new URL("..", import.meta.url).pathname,
+      env: {
+        ...process.env,
+        ACTIVITY_WORKER_TOKEN: "test-token",
+        BETTER_AUTH_SECRET: "test-secret",
+        CONVEX_CLOUD_ORIGIN: "http://localhost:3210",
+        CONVEX_SITE_ORIGIN: "http://localhost:3211",
+        NEXT_PUBLIC_DEPLOYMENT_URL: "http://localhost:3210",
+        ORIGIN: "http://localhost:3000",
+        PUBLIC_CONVEX_SITE_URL: "http://localhost:3211",
+        PUBLIC_CONVEX_URL: "http://localhost:3210",
+        PUBLIC_FEEDBACK_FORM_URL: "https://example.com/feedback",
+        WORKER_SIGNING_SECRET: "test-signing-secret",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
   );
-  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
-    "stems=http://host.docker.internal:4200/wake",
-  );
-  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
-    "lyrics=http://host.docker.internal:4300/wake",
-  );
-  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
-    "annotations=http://annotations-worker:4400/wake",
-  );
-  expect(mac.services.backend.environment.ACTIVITY_WORKER_WAKE_URLS).toContain(
-    "metadata=http://host.docker.internal:4500/wake",
-  );
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  expect(exitCode, stderr).toBe(0);
+  const services = stdout
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .sort();
+  expect(services).toEqual([
+    "annotations-worker",
+    "backend",
+    "backend-deploy",
+    "dashboard",
+    "media-worker",
+    "queue-release",
+  ]);
 });
