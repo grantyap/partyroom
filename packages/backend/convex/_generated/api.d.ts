@@ -12,6 +12,7 @@ import type * as activities_activityCompletion from "../activities/activityCompl
 import type * as activities_defineActivityInput from "../activities/defineActivityInput.js";
 import type * as activities_http from "../activities/http.js";
 import type * as activities_managedWorkflow from "../activities/managedWorkflow.js";
+import type * as activities_wakeUrls from "../activities/wakeUrls.js";
 import type * as activities_workflowManager from "../activities/workflowManager.js";
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
@@ -59,6 +60,7 @@ declare const fullApi: ApiFromModules<{
   "activities/defineActivityInput": typeof activities_defineActivityInput;
   "activities/http": typeof activities_http;
   "activities/managedWorkflow": typeof activities_managedWorkflow;
+  "activities/wakeUrls": typeof activities_wakeUrls;
   "activities/workflowManager": typeof activities_workflowManager;
   auth: typeof auth;
   billing: typeof billing;

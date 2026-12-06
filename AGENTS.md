@@ -1,5 +1,17 @@
 # Agent instructions
 
+## Generated files
+
+- Whenever you add, remove, rename, or change files under
+  `packages/backend/convex/` or `packages/activities/component/`, run
+  `bun run generate:convex` and commit any updates in
+  `packages/backend/convex/_generated/` and
+  `packages/activities/component/_generated/`.
+- Whenever you change activity contracts in `packages/media-activities/`, run
+  `bun run generate:activities` and commit any updates in
+  `apps/*/app/activities_generated.py` and
+  `packages/media-activities/generated/contracts.json`.
+
 ## GitHub issues
 
 - When creating or substantially rewriting an issue, read and use the appropriate
