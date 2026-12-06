@@ -88,6 +88,15 @@ key.
 Pass `mac`, `nvidia`, or `amd` on a fresh setup for that development mode, for example
 `bun run dev:setup mac`. Later runs keep the mode of the existing backend.
 
+Choose the command matching your host's hardware so ML workers run on the GPU rather than CPU:
+
+| Host hardware | First-time setup | Start dev stack | Rebuild images |
+| --- | --- | --- | --- |
+| Apple Silicon macOS (Metal / MLX) | `bun run dev:setup mac` | `bun run dev:mac` | `bun run dev:mac:build` |
+| Linux / WSL 2 with NVIDIA GPU (CUDA) | `bun run dev:setup nvidia` | `bun run dev:nvidia` | `bun run dev:nvidia:build` |
+| Linux with AMD GPU (`/dev/kfd` + `/dev/dri`) | `bun run dev:setup amd` | `bun run dev:amd` | `bun run dev:amd:build` |
+| CPU-only Docker host | `bun run dev:setup` | `bun run dev` | `bun run dev:build` |
+
 Everything else, including local ports, worker addresses, resource limits, and
 model names, has a development default in the Compose files.
 
