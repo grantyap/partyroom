@@ -1,4 +1,8 @@
+import json
 import os
+import platform
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -8,10 +12,14 @@ from unittest.mock import patch
 
 from app.separator_server import (
     _enable_concurrent_audio_writes,
+    _install_mlx_progress,
     _progress_iterator,
     _separator_options,
     _skip_unused_audio_separator_match_pass,
 )
+
+IS_APPLE_SILICON = sys.platform == "darwin" and platform.machine() == "arm64"
+WORKER_ROOT = Path(__file__).resolve().parents[1]
 
 
 class SeparatorServerTest(unittest.TestCase):
@@ -94,6 +102,88 @@ class SeparatorServerTest(unittest.TestCase):
 
         self.assertEqual(outputs, ["instrumental.flac", "vocals.flac"])
         self.assertCountEqual(written, outputs)
+
+    def test_mlx_worker_app_imports_and_handles_health_and_wake(self):
+        script = "\n".join(
+            [
+                "import asyncio, json, httpx",
+                "import app.main, app.model, app.separator_runtime, app.separator_server",
+                "async def run():",
+                "    transport = httpx.ASGITransport(app=app.main.app)",
+                "    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:",
+                "        health = await client.get('/health')",
+                "        unauth = await client.post('/wake')",
+                "        authed = await client.post('/wake', headers={'Authorization': 'Bearer test-token'})",
+                "    print(json.dumps({",
+                "        'healthStatus': health.status_code,",
+                "        'health': health.json(),",
+                "        'unauthStatus': unauth.status_code,",
+                "        'authedStatus': authed.status_code,",
+                "    }))",
+                "asyncio.run(run())",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                **os.environ,
+                "ACTIVITY_WORKER_API_URL": "http://127.0.0.1:3211/activities/workers/",
+                "ACTIVITY_WORKER_TOKEN": "test-token",
+                "MODEL_DIR": tmp,
+                "STEM_BACKEND": "mlx",
+                "WORK_DIR": tmp,
+            }
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=WORKER_ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["healthStatus"], 200)
+        self.assertEqual(payload["health"]["taskQueue"], "stems")
+        self.assertEqual(payload["unauthStatus"], 401)
+        self.assertEqual(payload["authedStatus"], 204)
+
+    @unittest.skipUnless(
+        IS_APPLE_SILICON,
+        "Requires Apple Silicon macOS (--group mac) environment",
+    )
+    def test_macos_mlx_runtime_packages_and_progress_hooks(self):
+        import audioread
+        import fastapi
+        import httpx
+        import mlx.core as mx
+        import partyroom_activity_worker
+        import uvicorn
+        from mlx_audio_separator import Separator
+        from mlx_audio_separator.separator.architectures import (
+            mdx_separator,
+            mdxc_separator,
+            vr_separator,
+        )
+
+        self.assertIsNotNone(audioread)
+        self.assertIsNotNone(fastapi)
+        self.assertIsNotNone(httpx)
+        self.assertIsNotNone(mx)
+        self.assertIsNotNone(partyroom_activity_worker)
+        self.assertIsNotNone(uvicorn)
+        self.assertTrue(callable(getattr(Separator, "_set_strict_separation_errors", None)))
+        self.assertTrue(callable(getattr(Separator, "load_model", None)))
+        self.assertTrue(callable(getattr(Separator, "separate", None)))
+
+        originals = (mdx_separator.tqdm, mdxc_separator.tqdm, vr_separator.tqdm)
+        try:
+            reporting_tqdm = _progress_iterator(lambda _event: None)
+            _install_mlx_progress(reporting_tqdm)
+            self.assertIs(mdx_separator.tqdm, reporting_tqdm)
+            self.assertIs(mdxc_separator.tqdm, reporting_tqdm)
+            self.assertIs(vr_separator.tqdm, reporting_tqdm)
+        finally:
+            mdx_separator.tqdm, mdxc_separator.tqdm, vr_separator.tqdm = originals
 
 
 if __name__ == "__main__":
