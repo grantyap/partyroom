@@ -373,11 +373,19 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
   expect(cpu.services["lyrics-worker"]!.build.args).toBeUndefined();
   expect(cpu.services["stem-worker"]!.devices).toBeUndefined();
 
-  // NVIDIA stack stays untouched
+  // NVIDIA stack stays untouched (production and dev overlays)
   const nvidia = await renderCompose(["docker-compose.yaml", "docker-compose.nvidia.yaml"]);
   expect(nvidia.services["metadata-worker"]!.environment.METADATA_DEVICE).toBe("cuda");
   expect(nvidia.services["stem-worker"]!.build.dockerfile).toBe("apps/stem-worker/Dockerfile.nvidia");
   expect(nvidia.services["lyrics-worker"]!.build.args.PYTORCH_ACCELERATOR).toBe("cu128");
+
+  const nvidiaDev = await renderCompose([
+    "docker-compose.yaml",
+    "docker-compose.dev.yaml",
+    "docker-compose.nvidia.yaml",
+  ]);
+  expect(nvidiaDev.services.backend!.labels["partyroom.dev.mode"]).toBe("nvidia");
+  expect(nvidiaDev.services["metadata-worker"]!.ports).toBeDefined();
 
   // AMD production stack preserves limits, lock, cgroup_parent, and device mappings
   const amdProd = await renderCompose(
@@ -410,4 +418,62 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
   ]);
   expect(amdDev.services.backend!.labels["partyroom.dev.mode"]).toBe("amd");
   expect(amdDev.services["metadata-worker"]!.ports).toBeDefined();
+});
+
+test("all four accelerator modes stay wired across dev scripts, Turbo, and Dockerfiles", async () => {
+  const rootPkg = await Bun.file(new URL("../package.json", import.meta.url)).json();
+  const turbo = await Bun.file(new URL("../turbo.json", import.meta.url)).json();
+  const webPkg = await Bun.file(new URL("../apps/web/package.json", import.meta.url)).json();
+  const backendPkg = await Bun.file(
+    new URL("../packages/backend/package.json", import.meta.url),
+  ).json();
+  const devSetup = await Bun.file(new URL("./dev-setup.ts", import.meta.url)).text();
+  const requireMode = await Bun.file(new URL("./require-dev-mode.ts", import.meta.url)).text();
+
+  for (const mode of ["mac", "nvidia", "amd"] as const) {
+    expect(rootPkg.scripts[`dev:require-mode:${mode}`]).toBe(
+      `bun scripts/require-dev-mode.ts ${mode}`,
+    );
+    expect(rootPkg.scripts[`dev:infra:${mode}`]).toContain(`docker-compose.${mode}.yaml`);
+    expect(rootPkg.scripts[`dev:infra:${mode}:build`]).toContain(`docker-compose.${mode}.yaml`);
+    expect(turbo.tasks[`//#dev:require-mode:${mode}`]).toBeDefined();
+    expect(turbo.tasks[`//#dev:infra:${mode}`]).toBeDefined();
+    expect(turbo.tasks[`//#dev:infra:${mode}:build`]).toBeDefined();
+    for (const suffix of ["", ":build", ":host", ":host:build"] as const) {
+      const task = `dev:${mode}${suffix}`;
+      expect(rootPkg.scripts[task]).toBe(`turbo run ${task}`);
+      expect(turbo.tasks[task]).toBeDefined();
+      expect(webPkg.scripts[task]).toBeDefined();
+      expect(backendPkg.scripts[task]).toBeDefined();
+    }
+    expect(devSetup).toContain(`docker-compose.${mode}.yaml`);
+    expect(requireMode).toContain(`"${mode}"`);
+  }
+
+  // Every Dockerfile referenced in base and GPU overlays exists on disk.
+  const composeFiles = [
+    "../docker-compose.yaml",
+    "../docker-compose.nvidia.yaml",
+    "../docker-compose.amd.yaml",
+  ];
+  const lyricsPyproject = await Bun.file(
+    new URL("../apps/lyrics-worker/pyproject.toml", import.meta.url),
+  ).text();
+  for (const relative of composeFiles) {
+    const parsed = Bun.YAML.parse(await Bun.file(new URL(relative, import.meta.url)).text()) as {
+      services: Record<string, { build?: { dockerfile?: string; args?: Record<string, string> } }>;
+    };
+    for (const service of Object.values(parsed.services)) {
+      if (service.build?.dockerfile) {
+        expect(
+          await Bun.file(new URL(`../${service.build.dockerfile}`, import.meta.url)).exists(),
+          `Missing Dockerfile ${service.build.dockerfile}`,
+        ).toBe(true);
+      }
+      const accelerator = service.build?.args?.PYTORCH_ACCELERATOR;
+      if (accelerator) {
+        expect(lyricsPyproject).toContain(`${accelerator} = [`);
+      }
+    }
+  }
 });

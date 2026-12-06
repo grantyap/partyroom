@@ -121,8 +121,16 @@ jobs:
             dockerfile: apps/web/Dockerfile
           - image: backend-deploy
             dockerfile: packages/backend/Dockerfile
+          - image: media-worker
+            dockerfile: apps/media-worker/Dockerfile
+          - image: annotations-worker
+            dockerfile: apps/annotations-worker/Dockerfile
           - image: stem-worker
             dockerfile: apps/stem-worker/Dockerfile
+          - image: lyrics-worker
+            dockerfile: apps/lyrics-worker/Dockerfile
+          - image: metadata-worker
+            dockerfile: apps/metadata-worker/Dockerfile
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -147,9 +155,52 @@ jobs:
       - name: Web runtime starts and renders login without workspace source
         if: matrix.image == 'web'
         run: bun scripts/check-web-runtime.ts partyroom-ci-web:test
+      - name: Media worker image ships yt-dlp, ffmpeg, deno, and bundled server
+        if: matrix.image == 'media-worker'
+        run: >-
+          docker run --rm --entrypoint sh partyroom-ci-media-worker:test -c
+          'yt-dlp --version && ffmpeg -version | head -n 1 && deno --version | head -n 1 && bun --version && test -s /workspace/server.js'
+      - name: Annotations unit tests run inside the built image
+        if: matrix.image == 'annotations-worker'
+        run: docker run --rm -w /src -v "$PWD/apps/annotations-worker:/src:ro" -e PYTHONPATH=/src partyroom-ci-annotations-worker:test python3 -m unittest discover -s /src/tests -v
       - name: Stem unit tests use the image's audio-separator dependency
         if: matrix.image == 'stem-worker'
-        run: docker run --rm -v "$PWD/apps/stem-worker:/src:ro" -e PYTHONPATH=/src partyroom-ci-stem-worker:test python3 -m unittest discover -s /src/tests -v
+        run: docker run --rm -w /src -v "$PWD/apps/stem-worker:/src:ro" -e PYTHONPATH=/src partyroom-ci-stem-worker:test python3 -m unittest discover -s /src/tests -v
+      - name: Lyrics unit tests run inside the built CPU image
+        if: matrix.image == 'lyrics-worker'
+        run: docker run --rm -w /src -v "$PWD/apps/lyrics-worker:/src:ro" -e PYTHONPATH=/src partyroom-ci-lyrics-worker:test python3 -m unittest discover -s /src/tests -v
+      - name: Metadata worker image ships Ollama, flock, Bun, and bundled scripts
+        if: matrix.image == 'metadata-worker'
+        run: >-
+          docker run --rm --entrypoint sh partyroom-ci-metadata-worker:test -c
+          'ollama --version && flock --version && bun --version && test -s /workspace/server.js && test -s /workspace/inference.js'
+
+  gpu-deployability:
+    name: GPU Dockerfiles and lockfiles (NVIDIA & AMD)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: 0.11.28
+          python-version: "3.12"
+          enable-cache: true
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Lint GPU Dockerfiles with BuildKit check
+        run: |
+          docker buildx build --check -f apps/stem-worker/Dockerfile.nvidia .
+          docker buildx build --check -f apps/stem-worker/Dockerfile.amd .
+          docker buildx build --check -f apps/lyrics-worker/Dockerfile --build-arg PYTORCH_ACCELERATOR=cu128 .
+          docker buildx build --check -f apps/lyrics-worker/Dockerfile --build-arg PYTORCH_ACCELERATOR=rocm64 .
+      - name: Verify frozen uv resolution for NVIDIA and AMD extras
+        run: |
+          (cd apps/lyrics-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra cu128)
+          (cd apps/lyrics-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra rocm64)
+          (cd apps/stem-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra nvidia)
+          (cd apps/stem-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra amd)
 
   e2e:
     name: Browser E2E tests
@@ -178,7 +229,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [javascript, python, python-mac, images, e2e]
+    needs: [javascript, python, python-mac, images, gpu-deployability, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     env:
