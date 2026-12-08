@@ -59,6 +59,8 @@ services:
       - /dev/dri:/dev/dri
     environment:
       LYRICS_DEVICE: ${LYRICS_DEVICE:-cuda:0}
+      # RDNA2 APUs (gfx1035) lack native BF16 SDPA/matmul acceleration; FP16 is 2.5-3.5x faster.
+      LYRICS_DTYPE: ${LYRICS_DTYPE:-float16}
       HIP_VISIBLE_DEVICES: ${LYRICS_HIP_VISIBLE_DEVICES:-0}
       HSA_OVERRIDE_GFX_VERSION: ${AMD_HSA_OVERRIDE_GFX_VERSION:-10.3.0}
       MIOPEN_FIND_MODE: ${AMD_MIOPEN_FIND_MODE:-FAST}

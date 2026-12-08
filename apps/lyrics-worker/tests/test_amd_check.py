@@ -1,3 +1,4 @@
+import os
 import sys
 import unittest
 from types import SimpleNamespace
@@ -75,10 +76,22 @@ class AmdCheckTest(unittest.TestCase):
 
     def test_verifies_kernel_execution_on_rocm_gpu(self) -> None:
         fake, synced = self._fake_torch(bf16=True)
-        with patch.dict(sys.modules, {"torch": fake}):
+        with patch.dict(sys.modules, {"torch": fake}), patch.dict(
+            os.environ, {}, clear=True
+        ):
             message = amd_check.verify_amd_rocm()
         self.assertIn("AMD Radeon Graphics", message)
         self.assertIn("ROCm 6.4.43484", message)
+        self.assertIn("torch.bfloat16", message)
+        self.assertEqual(len(synced), 2)
+
+    def test_verifies_explicit_float16_dtype_override(self) -> None:
+        fake, synced = self._fake_torch(bf16=True)
+        with patch.dict(sys.modules, {"torch": fake}), patch.dict(
+            os.environ, {"LYRICS_DTYPE": "float16"}, clear=True
+        ):
+            message = amd_check.verify_amd_rocm()
+        self.assertIn("torch.float16", message)
         self.assertEqual(len(synced), 2)
 
 
