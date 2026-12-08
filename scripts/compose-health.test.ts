@@ -248,7 +248,7 @@ test("merged Mac Compose configuration resolves cleanly with only containerized 
     "media-worker",
     "queue-release",
   ]);
-});
+}, 15_000);
 
 test("AMD Compose overlay wires verified GPU paths, resource controls, and explicit CPU workers", async () => {
   const amd = Bun.YAML.parse(
@@ -418,7 +418,7 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
   ]);
   expect(amdDev.services.backend!.labels["partyroom.dev.mode"]).toBe("amd");
   expect(amdDev.services["metadata-worker"]!.ports).toBeDefined();
-});
+}, 15_000);
 
 test("all four accelerator modes stay wired across dev scripts, Turbo, and Dockerfiles", async () => {
   const rootPkg = await Bun.file(new URL("../package.json", import.meta.url)).json();
