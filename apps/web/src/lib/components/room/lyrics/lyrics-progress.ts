@@ -9,11 +9,17 @@ export type LyricsGenerationProgress = {
   statusLabel: string | null;
 };
 
-export type LyricsAlignmentProgress = {
-  progress: number;
-  detail: string;
-  state: "queued" | "running";
-};
+export type LyricsAlignmentProgress =
+  | {
+      state: "queued";
+      label: string;
+      detail: string;
+    }
+  | {
+      state: "running";
+      progress: number;
+      detail: string;
+    };
 
 function clampPercent(progress: number) {
   if (!Number.isFinite(progress)) return 0;
@@ -63,7 +69,7 @@ export function getLyricsGenerationProgress(
   return {
     heading: "Generating synced lyrics…",
     detail: step.message ?? fallbackDetail,
-    progress: clampPercent(step.progress),
+    progress: step.state === "running" ? clampPercent(step.progress) : null,
     elapsed,
     statusLabel: statusLabel(step.state),
   };
@@ -78,13 +84,17 @@ export function getLyricsAlignmentProgress(
   const step = steps.find((candidate) => candidate.kind === "alignLyrics");
   if (!step || (step.state !== "queued" && step.state !== "running")) return null;
 
+  if (step.state === "queued") {
+    return {
+      state: "queued",
+      label: "Word sync queued…",
+      detail: step.message ?? "Waiting for word-level alignment…",
+    };
+  }
+
   return {
+    state: "running",
     progress: clampPercent(step.progress),
-    detail:
-      step.message ??
-      (step.state === "running"
-        ? "Aligning word-level lyrics…"
-        : "Waiting for word-level alignment…"),
-    state: step.state,
+    detail: step.message ?? "Aligning word-level lyrics…",
   };
 }

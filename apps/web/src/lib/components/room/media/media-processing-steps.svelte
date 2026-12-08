@@ -28,7 +28,7 @@
 					<span class="text-muted-foreground">{statusLabel(step.state)}</span>
 				{/if}
 			</div>
-			{#if step.state === "running" || step.state === "queued"}
+			{#if step.state === "running"}
 				<div class="flex gap-2 items-center mt-2">
 					<Progress
 						value={step.progress * 100}

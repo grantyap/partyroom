@@ -123,7 +123,11 @@
 						aria-hidden="true"
 					/>
 					<span class="tabular-nums">
-						Syncing words… {alignmentProgress.progress}%
+						{#if alignmentProgress.state === "running"}
+							Syncing words… {alignmentProgress.progress}%
+						{:else}
+							{alignmentProgress.label}
+						{/if}
 					</span>
 				</span>
 			{/if}
