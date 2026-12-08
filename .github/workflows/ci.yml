@@ -69,7 +69,11 @@ jobs:
           version: 0.11.28
           python-version: "3.12"
           enable-cache: true
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libsndfile1
+      - run: |
+          if ! command -v ffmpeg >/dev/null || ! dpkg -s libsndfile1 >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::http::Timeout=5 -o Acquire::Retries=1 update
+            sudo apt-get -o Acquire::http::Timeout=5 -o Acquire::Retries=1 install -y --no-install-recommends ffmpeg libsndfile1
+          fi
       - run: uv sync --frozen ${{ matrix.extras }}
       - run: .venv/bin/python -m unittest discover -s tests -v
       - name: Production topology checker regression tests
