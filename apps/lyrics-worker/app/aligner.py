@@ -27,6 +27,30 @@ class ForcedAligner(Protocol):
     ) -> list[AlignedWord]: ...
 
 
+def resolve_pytorch_dtype(resolved_device: str, torch_module: Any) -> Any:
+    explicit = os.getenv("LYRICS_DTYPE", "").strip().lower()
+    if explicit and explicit != "auto":
+        aliases = {
+            "float16": torch_module.float16,
+            "fp16": torch_module.float16,
+            "bfloat16": torch_module.bfloat16,
+            "bf16": torch_module.bfloat16,
+            "float32": torch_module.float32,
+            "fp32": torch_module.float32,
+        }
+        if explicit not in aliases:
+            raise ValueError(f"Unsupported LYRICS_DTYPE: {explicit}")
+        return aliases[explicit]
+    # CPU float32 doubles the resident model weights on memory-limited workers.
+    if resolved_device.startswith("cuda"):
+        return (
+            torch_module.bfloat16
+            if torch_module.cuda.is_bf16_supported()
+            else torch_module.float16
+        )
+    return torch_module.bfloat16
+
+
 def resolve_pytorch_device(requested_device: str) -> tuple[str, Any]:
     import torch
 
@@ -37,15 +61,7 @@ def resolve_pytorch_device(requested_device: str) -> tuple[str, Any]:
     )
     if device == "auto":
         device = "cpu"
-    # CPU float32 doubles the resident model weights on memory-limited workers.
-    dtype = torch.bfloat16
-    if device.startswith("cuda"):
-        dtype = (
-            torch.bfloat16
-            if torch.cuda.is_bf16_supported()
-            else torch.float16
-        )
-    return device, dtype
+    return device, resolve_pytorch_dtype(device, torch)
 
 
 class MlxForcedAligner:
