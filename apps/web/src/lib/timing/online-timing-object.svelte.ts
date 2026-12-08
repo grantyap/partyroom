@@ -146,6 +146,7 @@ export class OnlineTimingObject extends EventTarget implements ITimingObject {
     }
     this.#options = options;
     $effect(() => {
+      if (this.#readyState === "closed") return;
       const state = options.getProviderState();
       const optimisticState = this.#optimisticState;
       const readyState = state && this.#providerTimeOrigin !== undefined ? "open" : "connecting";
@@ -338,6 +339,25 @@ export class OnlineTimingObject extends EventTarget implements ITimingObject {
     );
     try {
       await providerUpdate;
+      const optimisticState = this.#optimisticState;
+      const latestProvider = this.#options.getProviderState();
+      if (optimisticState?.requestSequence === requestSequence) {
+        this.#optimisticState = undefined;
+        this.#emit("change");
+        this.#scheduleFutureChange();
+      } else if (
+        optimisticState &&
+        latestProvider &&
+        latestProvider.revision < expectedProviderRevision &&
+        optimisticState.expectedProviderRevision >= expectedProviderRevision
+      ) {
+        // The server treated this earlier request as a stale no-op (no revision bump),
+        // so adjust the expected revision for the newer queued optimistic request.
+        this.#optimisticState = {
+          ...optimisticState,
+          expectedProviderRevision: optimisticState.expectedProviderRevision - 1,
+        };
+      }
     } catch (cause) {
       const optimisticState = this.#optimisticState;
       if (optimisticState?.requestSequence === requestSequence) {

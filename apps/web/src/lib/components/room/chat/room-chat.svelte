@@ -12,6 +12,7 @@
 	} from "#lib/user-name.js";
 	import { MessageCircle, Send } from "@lucide/svelte";
 	import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+	import { formatRoomError } from "@partyroom/backend/convex/roomErrors";
 	import type { ChatMessage } from "../types";
 	import RoomMembersPopover from "./room-members-popover.svelte";
 
@@ -108,8 +109,7 @@
 			await onMessage(body);
 		} catch (cause) {
 			messageBody = body;
-			chatError =
-				cause instanceof Error ? cause.message : "Unable to send message";
+			chatError = formatRoomError(cause, "Unable to send message");
 		}
 	}
 </script>

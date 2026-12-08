@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { authComponent } from "./auth";
 import { capabilities } from "./capabilities";
+import { roomError, roomErrorCodes } from "./roomErrors";
 import { requireRoomAction } from "./rooms";
 
 const uuidV4Pattern =
@@ -58,11 +59,15 @@ export const sendMessage = mutation({
   handler: async (ctx, args) => {
     const { user } = await requireRoomAction(ctx, args.room, capabilities.rooms.chat);
     const body = args.body.trim();
-    if (!body) throw new Error("Message cannot be empty");
-    if (body.length > 500) throw new Error("Message is too long");
+    if (!body) {
+      throw roomError(roomErrorCodes.INVALID_CHAT_MESSAGE, "Message cannot be empty");
+    }
+    if (body.length > 500) {
+      throw roomError(roomErrorCodes.INVALID_CHAT_MESSAGE, "Message is too long");
+    }
     const clientMessageId = args.clientMessageId.trim();
     if (!uuidV4Pattern.test(clientMessageId)) {
-      throw new Error("Client message ID must be a UUIDv4");
+      throw roomError(roomErrorCodes.INVALID_CHAT_MESSAGE, "Client message ID must be a UUIDv4");
     }
     const existing = await ctx.db
       .query("messages")
@@ -72,7 +77,10 @@ export const sendMessage = mutation({
       .unique();
     if (existing) {
       if (existing.user === user._id && existing.body === body) return existing._id;
-      throw new Error("Client message ID is already in use");
+      throw roomError(
+        roomErrorCodes.INVALID_CHAT_MESSAGE,
+        "Client message ID is already in use",
+      );
     }
     return await ctx.db.insert("messages", {
       room: args.room,

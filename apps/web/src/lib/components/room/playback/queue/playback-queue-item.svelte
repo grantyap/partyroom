@@ -47,6 +47,11 @@ replace that content while keeping the sortable item shell.
 	import { Button } from "#lib/components/ui/button/index.js";
 	import { RotateCcw, Trash2 } from "@lucide/svelte";
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
+	import {
+		formatRoomError,
+		isRoomError,
+		roomErrorCodes,
+	} from "@partyroom/backend/convex/roomErrors";
 	import { useMutation } from "convex-svelte";
 	import type { Snippet } from "svelte";
 	import { formatDuration } from "../../media-format";
@@ -131,8 +136,10 @@ replace that content while keeping the sortable item shell.
 				},
 			);
 		} catch (cause) {
-			const message =
-				cause instanceof Error ? cause.message : "Unable to remove song";
+			if (isRoomError(cause, roomErrorCodes.QUEUE_ITEM_NOT_FOUND)) {
+				return;
+			}
+			const message = formatRoomError(cause, "Unable to remove song");
 			if (reportRemoveError) reportRemoveError(message);
 			else actionError = message;
 		} finally {
@@ -184,8 +191,7 @@ replace that content while keeping the sortable item shell.
 				},
 			);
 		} catch (cause) {
-			actionError =
-				cause instanceof Error ? cause.message : "Unable to retry song";
+			actionError = formatRoomError(cause, "Unable to retry song");
 		} finally {
 			retrying = false;
 		}

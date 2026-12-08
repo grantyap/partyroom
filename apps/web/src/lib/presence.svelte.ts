@@ -3,6 +3,7 @@ import type { Id } from "@partyroom/backend/convex/_generated/dataModel.js";
 import { getConvexClient } from "convex-svelte";
 import type { FunctionReturnType } from "convex/server";
 import { createUuidInAnyContext } from "./context-uuid";
+import { PresenceSession } from "./presence-session";
 
 /**
  * Presence state for a user within the given room.
@@ -23,17 +24,10 @@ export class Presence {
   readonly #userId: () => string | null;
   readonly #intervalMs;
   readonly #convexUrl?: string;
+  readonly #session: PresenceSession;
 
-  readonly #heartbeat;
-  readonly #disconnect;
-
-  #sessionId = $state(createUuidInAnyContext());
-  #sessionToken = $state<string | null>(null);
   #roomToken = $state<string | null>(null);
-  #activeRoomId: string | null = null;
-
   #interval: ReturnType<typeof setInterval> | null = null;
-
   #state = $state<PresenceState[]>();
 
   constructor({
@@ -52,58 +46,46 @@ export class Presence {
     this.#intervalMs = interval;
     this.#convexUrl = convexUrl;
 
-    this.#heartbeat = singleFlight(async () => {
-      const currentRoomId = this.roomId;
-      if (!currentRoomId || !this.userId) return;
-
-      const result = await this.#client.mutation(api.presence.heartbeat, {
-        room: currentRoomId as Id<"rooms">,
-        session: this.#sessionId,
-        interval: interval,
-      });
-
-      this.#roomToken = result.roomToken;
-      this.#sessionToken = result.sessionToken;
-      this.#activeRoomId = currentRoomId;
-    });
-
-    this.#disconnect = singleFlight(async () => {
-      if (!this.#sessionToken) return;
-      const activeRoomId = this.#activeRoomId ?? this.roomId;
-      if (!activeRoomId) return;
-
-      await this.#client.mutation(api.presence.disconnect, {
-        sessionToken: this.#sessionToken,
-        room: activeRoomId as Id<"rooms">,
-      });
-
-      this.#sessionToken = null;
-      this.#roomToken = null;
-      this.#activeRoomId = null;
+    this.#session = new PresenceSession({
+      createSessionId: createUuidInAnyContext,
+      onRoomTokenChange: (token) => {
+        this.#roomToken = token;
+      },
+      transport: {
+        heartbeat: ({ room, session, interval: heartbeatInterval }) =>
+          this.#client.mutation(api.presence.heartbeat, {
+            room: room as Id<"rooms">,
+            session,
+            interval: heartbeatInterval,
+          }),
+        disconnect: ({ sessionToken, room }) =>
+          this.#client.mutation(api.presence.disconnect, {
+            sessionToken,
+            room: room as Id<"rooms">,
+          }),
+      },
     });
 
     $effect(() => {
       // Restart whenever room/user/interval changes.
       $effect(() => {
-        // oxlint-disable-next-line no-unused-expressions -- Used to trigger effect.
-        this.roomId;
-        // oxlint-disable-next-line no-unused-expressions -- Used to trigger effect.
-        this.userId;
-        // oxlint-disable-next-line no-unused-expressions -- Used to trigger effect.
-        this.interval;
+        const currentRoomId = this.roomId;
+        const currentUserId = this.userId;
+        const currentInterval = this.interval;
 
-        if (!this.roomId || !this.userId) {
+        if (!currentRoomId || !currentUserId) {
           this.#state = undefined;
           this.#stopHeartbeat();
-          void this.#disconnect();
+          void this.#session.stop();
           return;
         }
 
-        this.#reset();
+        void this.#session.start(currentRoomId, currentUserId, currentInterval);
+        this.#startHeartbeat();
 
         return () => {
-          void this.#disconnect();
           this.#stopHeartbeat();
+          void this.#session.stop();
         };
       });
 
@@ -125,9 +107,8 @@ export class Presence {
 
       // Unload.
       const onUnload = () => {
-        if (!this.#sessionToken) return;
-        const activeRoomId = this.#activeRoomId ?? this.roomId;
-        if (!activeRoomId) return;
+        const payload = this.#session.getBeaconPayload();
+        if (!payload) return;
 
         navigator.sendBeacon(
           `${this.convexUrl}/api/mutation`,
@@ -135,10 +116,7 @@ export class Presence {
             [
               JSON.stringify({
                 path: "presence:disconnect",
-                args: {
-                  sessionToken: this.#sessionToken,
-                  room: activeRoomId,
-                },
+                args: payload,
               }),
             ],
             { type: "application/json" },
@@ -152,7 +130,7 @@ export class Presence {
         window.removeEventListener("beforeunload", onUnload);
 
         this.#stopHeartbeat();
-        void this.#disconnect();
+        void this.#session.stop();
       };
     });
   }
@@ -177,23 +155,11 @@ export class Presence {
     return this.#state;
   }
 
-  #reset() {
-    this.#stopHeartbeat();
-
-    void this.#disconnect();
-
-    this.#sessionId = createUuidInAnyContext();
-
-    void this.#heartbeat();
-
-    this.#startHeartbeat();
-  }
-
   #startHeartbeat() {
     this.#stopHeartbeat();
 
     this.#interval = setInterval(() => {
-      void this.#heartbeat();
+      void this.#session.heartbeat();
     }, this.interval);
   }
 
@@ -203,69 +169,4 @@ export class Presence {
       this.#interval = null;
     }
   }
-}
-
-/**
- * Wraps a function to single-flight invocations, using the latest args.
- *
- * Generates a function that behaves like the passed in function,
- * but only one execution runs at a time. If multiple calls are requested
- * before the current call has finished, it will use the latest arguments
- * for the next invocation.
- *
- * Note: some requests may never be made. If while a request is in-flight, N
- * requests are made, N-1 of them will never resolve or reject the promise they
- * returned. For most applications this is the desired behavior, but if you need
- * all calls to eventually resolve, you can modify this code. Some behavior you
- * could add, left as an exercise to the reader:
- *   1. Resolve with the previous result when a request is about to be dropped.
- *   2. Resolve all N requests with the result of the next request.
- *   3. Do not return anything, and use this as a fire-and-forget library only.
- *
- * @param fn - Function to be called, with only one request in flight at a time.
- * This must be a stable identifier, e.g. returned from useCallback.
- * @returns Function that can be called whenever, returning a promise that will
- * only resolve or throw if the underlying function gets called.
- *
- * @see {@link https://github.com/get-convex/presence/blob/main/src/react/useSingleFlight.ts}
- */
-export function singleFlight<F extends (...args: any[]) => Promise<any>>(fn: F): F {
-  let inFlight = false;
-
-  let upNext:
-    | {
-        args: Parameters<F>;
-        resolve(value: Awaited<ReturnType<F>>): void;
-        reject(reason: unknown): void;
-      }
-    | undefined;
-
-  return (async (...args: Parameters<F>) => {
-    if (inFlight) {
-      return new Promise((resolve, reject) => {
-        upNext = { args, resolve, reject };
-      }) as ReturnType<F>;
-    }
-
-    inFlight = true;
-
-    const first = fn(...args);
-
-    try {
-      return await first;
-    } finally {
-      while (upNext) {
-        const current = upNext;
-        upNext = undefined;
-
-        try {
-          current.resolve(await fn(...current.args));
-        } catch (err) {
-          current.reject(err);
-        }
-      }
-
-      inFlight = false;
-    }
-  }) as F;
 }

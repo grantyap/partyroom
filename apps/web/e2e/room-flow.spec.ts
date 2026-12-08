@@ -443,4 +443,90 @@ test.describe("Room flow", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("enforces live guest permissions, syncs chat and skip across host and guest, and updates presence on leave", async ({
+    browser,
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    const roomUrl = await signUpAndCreateRoom(page, "collab");
+
+    await queueSong(page, songUrl("collab-1", { title: "Opening Track" }));
+    const hostPlayer = page.getByRole("region", { name: "Player" });
+    await expect(hostPlayer.getByRole("heading", { name: "Opening Track" })).toBeVisible();
+    await pausePlayback(page);
+
+    const guestContext = await browser.newContext();
+    const guestPage = await guestContext.newPage();
+    const guestErrors = trackPageErrors(guestPage);
+    try {
+      await guestPage.goto(roomUrl);
+      const guestPlayer = guestPage.getByRole("region", { name: "Player" });
+      await expect(guestPlayer.getByRole("heading", { name: "Opening Track" })).toBeVisible();
+      await expect(page.getByText("2 here", { exact: true }).first()).toBeVisible();
+
+      // Default permissions allow guests to add songs, but not skip/control playback.
+      await queueSong(guestPage, songUrl("collab-2", { title: "Guest Pick" }));
+      const hostQueue = page.getByRole("tabpanel", { name: /Queue/ });
+      await expect(hostQueue.getByText("Guest Pick")).toBeVisible();
+      await expect(guestPage.getByRole("button", { name: "Skip to next song" })).toHaveCount(0);
+
+      // Host disables Add songs and enables Control playback in Room settings.
+      await page.getByRole("button", { name: "Room settings" }).click();
+      const addSongsSwitch = page.getByRole("switch", { name: "Add songs" });
+      await expect(addSongsSwitch).toHaveAttribute("aria-checked", "true");
+      await addSongsSwitch.click();
+      await expect(addSongsSwitch).toHaveAttribute("aria-checked", "false");
+
+      await expect(
+        guestPage.getByText("The host is choosing the music for this room."),
+      ).toBeVisible();
+      await expect(guestPage.getByLabel("Video URL")).toHaveCount(0);
+
+      const controlSwitch = page.getByRole("switch", { name: "Control playback" });
+      await expect(controlSwitch).toHaveAttribute("aria-checked", "false");
+      await controlSwitch.click();
+      await expect(controlSwitch).toHaveAttribute("aria-checked", "true");
+      await page.getByRole("button", { name: "Done" }).click();
+
+      // Guest opens Chat (filling the name prompt if shown) and sends a message that syncs to the host.
+      await guestPage.getByRole("tab", { name: "Chat" }).click();
+      const chatNameInput = guestPage.getByLabel("Chat name");
+      const chatMessageInput = guestPage.getByLabel("Chat message");
+      await expect(chatNameInput.or(chatMessageInput)).toBeVisible();
+      if (await chatNameInput.isVisible()) {
+        await chatNameInput.fill("Guest Singer");
+        await guestPage.getByRole("button", { name: "Continue to chat" }).click();
+      }
+      await expect(chatMessageInput).toBeVisible();
+      await chatMessageInput.fill("Ready to sing!");
+      await guestPage.getByRole("button", { name: "Send message" }).click();
+
+      await page.getByRole("tab", { name: "Chat" }).click();
+      const hostChat = page.getByRole("tabpanel", { name: "Chat" });
+      await expect(hostChat.getByText("Ready to sing!")).toBeVisible();
+
+      // Now that guest has playback control, skipping advances both host and guest to Guest Pick.
+      await guestPage.locator("media-player").hover();
+      await guestPage.getByRole("button", { name: "Skip to next song" }).click();
+      await expect(guestPlayer.getByRole("heading", { name: "Guest Pick" })).toBeVisible();
+      await expect(hostPlayer.getByRole("heading", { name: "Guest Pick" })).toBeVisible();
+
+      expect(guestErrors).toEqual([]);
+    } finally {
+      await guestContext.close();
+    }
+
+    // Closing the guest page disconnects presence and updates the host room count back to 1.
+    await expect(page.getByText("1 here", { exact: true }).first()).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("renders a clean 404 error state for a non-existent room", async ({ page }) => {
+    await signUpAndCreateRoom(page, "missing");
+    await page.goto(`/app/rooms/non-existent-room-${currentRunId}`);
+    await expect(page.getByText("404", { exact: true })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveText("Not Found");
+    await expect(page.getByRole("link", { name: /Back to rooms/i })).toBeVisible();
+  });
 });

@@ -23,6 +23,7 @@ spacing, or other layout.
 	import { OnlineTimingObject } from "#lib/timing/index.js";
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
 	import type { Id } from "@partyroom/backend/convex/_generated/dataModel.js";
+	import { formatRoomError } from "@partyroom/backend/convex/roomErrors";
 	import { useAction, useMutation, useQuery } from "convex-svelte";
 	import { onMount, type Snippet } from "svelte";
 	import type { OverlayMessage } from "../types";
@@ -91,10 +92,7 @@ spacing, or other layout.
 				if (playback.data?.current?._id === requestKey) error = null;
 			} catch (cause) {
 				if (playback.data?.current?._id === requestKey) {
-					error =
-						cause instanceof Error
-							? cause.message
-							: "Unable to update playback";
+					error = formatRoomError(cause, "Unable to update playback");
 				}
 				throw cause;
 			}

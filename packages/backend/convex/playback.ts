@@ -14,14 +14,26 @@ import { activities } from "./activities/workflowManager";
 import { authComponent } from "./auth";
 import { capabilities, type RoomPermission } from "./capabilities";
 import { removeRoomMedia } from "./media/domain/jobs";
+import {
+  activeTiming,
+  currentItem,
+  isPlaying,
+  PRESENCE_CHECK_INTERVAL_MS,
+  queueItems,
+  transitionPlayback,
+  type PlaybackEffect,
+  type PlaybackEvent,
+  type QueueItem,
+  type ReadyItem,
+  type ReadyItemTemplate,
+  type TimingUpdate,
+} from "./playbackState";
 import { presence } from "./presenceComponent";
+import { roomError, roomErrorCodes } from "./roomErrors";
 import { requireRoomAction, userHasRoomPermission } from "./rooms";
-import { EMPTY_ROOM_LIFETIME_MS } from "./rooms.schema";
 
-const PRESENCE_CHECK_INTERVAL_MS = 30_000;
-const EMPTY_PAUSE_GRACE_MS = 15_000;
-const MAX_QUEUE_ITEMS = 200;
-const DEFAULT_PLAY_START_DELAY_MS = 1_000;
+export { moveQueueItem } from "./playbackState";
+export type TimingStateVectorUpdate = TimingUpdate;
 
 const queueItemResultBase = {
   _id: v.string(),
@@ -88,61 +100,110 @@ const playbackResult = v.object({
   }),
 });
 
-type PlaybackState = Doc<"roomPlayback">["state"];
-type QueueItem = Extract<
-  PlaybackState,
-  { kind: "empty" | "occupiedPlaying" | "occupiedPaused" }
->["queue"][number];
-type ReadyItem = Extract<QueueItem, { kind: "ready" }>;
-type NonReadyItem = Exclude<QueueItem, ReadyItem>;
-type TimingUpdate = { position?: number; velocity?: number; acceleration?: number };
 type AddedBy = { _id: string; name: string; image: string | null };
-export type TimingStateVectorUpdate = TimingUpdate;
 
-async function playbackForRoom(ctx: QueryCtx | MutationCtx, roomId: Id<"rooms">) {
-  const playback = await ctx.db
+async function optionalPlaybackForRoom(ctx: QueryCtx | MutationCtx, roomId: Id<"rooms">) {
+  return await ctx.db
     .query("roomPlayback")
     .withIndex("by_room", (q) => q.eq("room", roomId))
     .unique();
-  if (!playback) throw new Error("Room playback state not found");
+}
+
+async function playbackForRoom(ctx: QueryCtx | MutationCtx, roomId: Id<"rooms">) {
+  const playback = await optionalPlaybackForRoom(ctx, roomId);
+  if (!playback) {
+    throw roomError(roomErrorCodes.ROOM_PLAYBACK_NOT_FOUND, "Room playback state not found");
+  }
   return playback;
 }
 
-function currentItem(state: PlaybackState): ReadyItem | null {
-  if (state.kind === "occupiedPlaying" || state.kind === "occupiedPaused") return state.current;
-  if (state.kind === "empty" && state.transport.kind !== "idle") return state.transport.current;
-  return null;
+async function upsertRoomOccupancy(
+  ctx: MutationCtx,
+  roomId: Id<"rooms">,
+  patch: { occupied: boolean; presenceCheckAt?: number },
+) {
+  const existing = await ctx.db
+    .query("roomOccupancy")
+    .withIndex("by_room", (q) => q.eq("room", roomId))
+    .unique();
+  if (existing) {
+    await ctx.db.patch("roomOccupancy", existing._id, patch);
+  } else {
+    await ctx.db.insert("roomOccupancy", { room: roomId, ...patch });
+  }
 }
 
-function queueItems(state: PlaybackState): QueueItem[] {
-  return state.queue;
+async function applyPlaybackEffects(
+  ctx: MutationCtx,
+  roomId: Id<"rooms">,
+  effects: readonly PlaybackEffect[],
+) {
+  for (const effect of effects) {
+    switch (effect.kind) {
+      case "scheduleAdvance":
+        await ctx.scheduler.runAfter(effect.delayMs, internal.playback.finishIfCurrent, {
+          roomId,
+          currentKey: effect.currentKey,
+          expectedRevision: effect.expectedRevision,
+        });
+        break;
+      case "upsertOccupancy":
+        await upsertRoomOccupancy(ctx, roomId, {
+          occupied: effect.occupied,
+          presenceCheckAt: effect.presenceCheckAt,
+        });
+        break;
+      case "schedulePresenceCheck":
+        await ctx.scheduler.runAfter(effect.delayMs, internal.playback.checkPresence, {
+          roomId,
+          checkAt: effect.checkAt,
+        });
+        break;
+      case "schedulePauseIfEmpty":
+        await ctx.scheduler.runAfter(effect.delayMs, internal.playback.pauseIfEmpty, {
+          roomId,
+          occupancyGeneration: effect.occupancyGeneration,
+        });
+        break;
+      case "scheduleDeleteIfEmpty":
+        await ctx.scheduler.runAfter(effect.delayMs, internal.playback.deleteIfEmpty, {
+          roomId,
+          occupancyGeneration: effect.occupancyGeneration,
+        });
+        break;
+    }
+  }
 }
 
-function activeTiming(state: PlaybackState) {
-  if (state.kind === "occupiedPlaying" || state.kind === "occupiedPaused") return state;
-  if (state.kind === "empty" && state.transport.kind !== "idle") return state.transport;
-  return null;
-}
-
-function isPlaying(state: PlaybackState) {
-  return (
-    state.kind === "occupiedPlaying" ||
-    (state.kind === "empty" && state.transport.kind === "playing")
+async function applyPlaybackTransition(
+  ctx: MutationCtx,
+  playback: Doc<"roomPlayback">,
+  event: PlaybackEvent,
+  now = Date.now(),
+) {
+  const result = transitionPlayback(
+    {
+      state: playback.state,
+      revision: playback.revision,
+      queueRevision: playback.queueRevision,
+    },
+    event,
+    now,
   );
+  if (!result.ok) {
+    throw roomError(result.error.code, result.error.message);
+  }
+  if (result.changed) {
+    await ctx.db.patch("roomPlayback", playback._id, result.record);
+  }
+  await applyPlaybackEffects(ctx, playback.room, result.effects);
+  return result;
 }
 
-function projectedPositionMs(state: PlaybackState, now: number) {
-  const timing = activeTiming(state);
-  if (!timing) return 0;
-  if (!isPlaying(state)) return timing.anchorPositionMs;
-  return Math.max(0, timing.anchorPositionMs + Math.max(0, now - timing.anchorUpdatedAt));
-}
-
-async function readyItemForRoomMedia(
+async function readyTemplateForRoomMedia(
   ctx: QueryCtx | MutationCtx,
   roomMediaId: Id<"roomMedia">,
-  base: Pick<QueueItem, "key" | "roomMedia" | "addedBy" | "createdAt">,
-): Promise<ReadyItem | null> {
+): Promise<ReadyItemTemplate | null> {
   const roomMedia = await ctx.db.get("roomMedia", roomMediaId);
   if (!roomMedia) return null;
   const job = await ctx.db.get("mediaJobs", roomMedia.job);
@@ -151,7 +212,7 @@ async function readyItemForRoomMedia(
   const asset = assetId ? await ctx.db.get("mediaAssets", assetId) : null;
   if (!asset || asset.state !== "ready" || !asset.finalArtifactId) return null;
   return {
-    ...base,
+    roomMedia: roomMedia._id,
     kind: "ready",
     asset: asset._id,
     title: asset.title?.trim() || "Untitled media",
@@ -171,91 +232,12 @@ async function initialQueueItem(
     addedBy,
     createdAt: Date.now(),
   };
-  const ready = await readyItemForRoomMedia(ctx, roomMedia._id, base);
-  if (ready) return ready;
+  const ready = await readyTemplateForRoomMedia(ctx, roomMedia._id);
+  if (ready) return { ...base, ...ready };
   const job = await ctx.db.get("mediaJobs", roomMedia.job);
   return job?.state === "failed"
     ? { ...base, kind: "failed", message: job.errorMessage ?? "Media processing failed" }
     : { ...base, kind: "processing" };
-}
-
-function promoteReadyFromOccupiedQueue(
-  state: Extract<PlaybackState, { kind: "occupiedWaiting" }>,
-  queue: QueueItem[],
-  now: number,
-): PlaybackState {
-  const index = queue.findIndex((item) => item.kind === "ready");
-  if (index < 0) return { ...state, queue: queue as NonReadyItem[] };
-  const current = queue[index] as ReadyItem;
-  return {
-    kind: "occupiedPlaying",
-    occupancyGeneration: state.occupancyGeneration,
-    presenceCheckAt: state.presenceCheckAt,
-    current,
-    anchorPositionMs: 0,
-    anchorUpdatedAt: now + DEFAULT_PLAY_START_DELAY_MS,
-    queue: [...queue.slice(0, index), ...queue.slice(index + 1)],
-  };
-}
-
-function appendQueueItem(state: PlaybackState, item: QueueItem, now: number): PlaybackState {
-  if (state.kind === "occupiedWaiting") {
-    return promoteReadyFromOccupiedQueue(state, [...state.queue, item], now);
-  }
-  return { ...state, queue: [...state.queue, item] };
-}
-
-function replaceQueuedMedia(
-  state: PlaybackState,
-  roomMediaId: Id<"roomMedia">,
-  replace: (item: QueueItem) => QueueItem,
-  now: number,
-): PlaybackState {
-  const queue = state.queue.map((item) =>
-    item.roomMedia === roomMediaId ? replace(item as QueueItem) : item,
-  );
-  if (state.kind === "occupiedWaiting") return promoteReadyFromOccupiedQueue(state, queue, now);
-  return { ...state, queue } as PlaybackState;
-}
-
-async function scheduleAutomaticAdvance(
-  ctx: MutationCtx,
-  item: ReadyItem,
-  roomId: Id<"rooms">,
-  revision: number,
-  positionMs: number,
-  startDelayMs = 0,
-) {
-  if (item.durationSeconds === null) return;
-  await ctx.scheduler.runAfter(
-    startDelayMs + Math.max(0, item.durationSeconds * 1_000 - positionMs),
-    internal.playback.finishIfCurrent,
-    { roomId, currentKey: item.key, expectedRevision: revision },
-  );
-}
-
-async function scheduleIfNewCurrent(
-  ctx: MutationCtx,
-  roomId: Id<"rooms">,
-  previous: PlaybackState,
-  next: PlaybackState,
-  revision: number,
-  now: number,
-) {
-  const before = currentItem(previous);
-  const after = currentItem(next);
-  const timing = activeTiming(next);
-  if (after && after.key !== before?.key && isPlaying(next)) {
-    const startDelayMs = timing ? Math.max(0, timing.anchorUpdatedAt - now) : 0;
-    await scheduleAutomaticAdvance(
-      ctx,
-      after,
-      roomId,
-      revision,
-      timing?.anchorPositionMs ?? 0,
-      startDelayMs,
-    );
-  }
 }
 
 function userCan(room: Doc<"rooms">, userId: string, permission: RoomPermission) {
@@ -266,7 +248,7 @@ async function artifactUrl(ctx: QueryCtx, artifactId: string) {
   return await activities.getArtifactUrl(ctx, artifactId as ArtifactId);
 }
 
-async function addedByUsersForClient(ctx: QueryCtx, items: QueueItem[]) {
+async function addedByUsersForClient(ctx: QueryCtx, items: readonly QueueItem[]) {
   const userIds = [...new Set(items.map((item) => item.addedBy))];
   return new Map(
     await Promise.all(
@@ -386,20 +368,12 @@ export async function enqueueRoomMedia(
   args: { roomId: Id<"rooms">; roomMediaId: Id<"roomMedia">; addedBy: string },
 ) {
   const roomMedia = await ctx.db.get("roomMedia", args.roomMediaId);
-  if (!roomMedia || roomMedia.room !== args.roomId) throw new Error("Room media item not found");
+  if (!roomMedia || roomMedia.room !== args.roomId) {
+    throw roomError(roomErrorCodes.ROOM_MEDIA_NOT_FOUND, "Room media item not found");
+  }
   const playback = await playbackForRoom(ctx, args.roomId);
-  if (queueItems(playback.state).length >= MAX_QUEUE_ITEMS) throw new Error("The queue is full");
   const item = await initialQueueItem(ctx, roomMedia, args.addedBy);
-  const now = Date.now();
-  const state = appendQueueItem(playback.state, item, now);
-  const revision =
-    playback.revision + (currentItem(state)?.key !== currentItem(playback.state)?.key ? 1 : 0);
-  await ctx.db.patch("roomPlayback", playback._id, {
-    state,
-    revision,
-    queueRevision: playback.queueRevision + 1,
-  });
-  await scheduleIfNewCurrent(ctx, args.roomId, playback.state, state, revision, now);
+  await applyPlaybackTransition(ctx, playback, { kind: "enqueue", item });
   return item.key;
 }
 
@@ -418,7 +392,7 @@ export async function updateRoomTiming(
     roomId,
     currentKey,
     update,
-    playStartDelayMs = DEFAULT_PLAY_START_DELAY_MS,
+    playStartDelayMs,
   }: {
     roomId: Id<"rooms">;
     currentKey: string;
@@ -427,65 +401,18 @@ export async function updateRoomTiming(
   },
   now = Date.now(),
 ) {
-  if (
-    update.position === undefined &&
-    update.velocity === undefined &&
-    update.acceleration === undefined
-  )
-    throw new Error("A timing update must change at least one vector component");
-  if (update.position !== undefined && (!Number.isFinite(update.position) || update.position < 0))
-    throw new Error("Timing position must be a finite non-negative number");
-  if (update.velocity !== undefined && update.velocity !== 0 && update.velocity !== 1)
-    throw new Error("Partyroom only supports timing velocity 0 or 1");
-  if (update.acceleration !== undefined && update.acceleration !== 0)
-    throw new Error("Partyroom only supports timing acceleration 0");
-  if (!Number.isFinite(playStartDelayMs) || playStartDelayMs < 0)
-    throw new Error("Playback start delay must be a finite non-negative number");
-
   const playback = await playbackForRoom(ctx, roomId);
-  const current = currentItem(playback.state);
-  const timing = activeTiming(playback.state);
-  if (!current || !timing || current.key !== currentKey) return;
-  const positionMs =
-    update.position === undefined
-      ? projectedPositionMs(playback.state, now)
-      : update.position * 1_000;
-  const velocity = update.velocity ?? (isPlaying(playback.state) ? 1 : 0);
-  const startDelayMs = velocity === 1 ? playStartDelayMs : 0;
-  const anchorUpdatedAt = now + startDelayMs;
-  let state: PlaybackState;
-  if (playback.state.kind === "empty") {
-    state = {
-      ...playback.state,
-      transport:
-        velocity === 1
-          ? { kind: "playing", current, anchorPositionMs: positionMs, anchorUpdatedAt }
-          : {
-              kind: "paused",
-              current,
-              anchorPositionMs: positionMs,
-              anchorUpdatedAt,
-              reason: "user",
-            },
-    };
-  } else {
-    const common = {
-      occupancyGeneration: playback.state.occupancyGeneration,
-      presenceCheckAt: playback.state.presenceCheckAt,
-      current,
-      anchorPositionMs: positionMs,
-      anchorUpdatedAt,
-      queue: playback.state.queue,
-    };
-    state =
-      velocity === 1
-        ? { kind: "occupiedPlaying", ...common }
-        : { kind: "occupiedPaused", ...common, reason: "user" };
-  }
-  const revision = playback.revision + 1;
-  await ctx.db.patch("roomPlayback", playback._id, { state, revision });
-  if (velocity === 1)
-    await scheduleAutomaticAdvance(ctx, current, roomId, revision, positionMs, startDelayMs);
+  await applyPlaybackTransition(
+    ctx,
+    playback,
+    {
+      kind: "updateTiming",
+      currentKey,
+      update,
+      playStartDelayMs,
+    },
+    now,
+  );
 }
 
 export const update = mutation({
@@ -517,21 +444,8 @@ export async function transposeRoomPlayback(
   ctx: MutationCtx,
   { roomId, currentKey, semitones }: { roomId: Id<"rooms">; currentKey: string; semitones: number },
 ) {
-  if (!Number.isInteger(semitones) || semitones < -6 || semitones > 6)
-    throw new Error("Transposition must be a whole number from -6 to 6 semitones");
   const playback = await playbackForRoom(ctx, roomId);
-  const current = currentItem(playback.state);
-  if (!current || current.key !== currentKey) return;
-  const updated = { ...current, transposeSemitones: semitones };
-  const state = playback.state;
-  // Pitch changes do not change the transport revision or its scheduled finish.
-  if (state.kind === "occupiedPlaying" || state.kind === "occupiedPaused") {
-    await ctx.db.patch(playback._id, { state: { ...state, current: updated } });
-  } else if (state.kind === "empty" && state.transport.kind !== "idle") {
-    await ctx.db.patch(playback._id, {
-      state: { ...state, transport: { ...state.transport, current: updated } },
-    });
-  }
+  await applyPlaybackTransition(ctx, playback, { kind: "transpose", currentKey, semitones });
 }
 
 export const transpose = mutation({
@@ -546,49 +460,20 @@ export const transpose = mutation({
 
 export async function advanceRoomPlayback(
   ctx: MutationCtx,
-  args: { roomId: Id<"rooms">; currentKey: string; expectedRevision?: number },
+  args: {
+    roomId: Id<"rooms">;
+    currentKey: string;
+    expectedRevision?: number;
+    requirePlaying?: boolean;
+  },
 ) {
   const playback = await playbackForRoom(ctx, args.roomId);
-  const current = currentItem(playback.state);
-  if (
-    (args.expectedRevision !== undefined && playback.revision !== args.expectedRevision) ||
-    current?.key !== args.currentKey
-  )
-    return;
-  const queue = queueItems(playback.state);
-  const now = Date.now();
-  let state: PlaybackState;
-  if (playback.state.kind === "empty") {
-    state = { ...playback.state, transport: { kind: "idle" } };
-  } else {
-    const nextIndex = queue.findIndex((item) => item.kind === "ready");
-    if (nextIndex < 0) {
-      state = {
-        kind: "occupiedWaiting",
-        occupancyGeneration: playback.state.occupancyGeneration,
-        presenceCheckAt: playback.state.presenceCheckAt,
-        queue: queue as NonReadyItem[],
-      };
-    } else {
-      const next = queue[nextIndex] as ReadyItem;
-      state = {
-        kind: "occupiedPlaying",
-        occupancyGeneration: playback.state.occupancyGeneration,
-        presenceCheckAt: playback.state.presenceCheckAt,
-        current: next,
-        anchorPositionMs: 0,
-        anchorUpdatedAt: now + DEFAULT_PLAY_START_DELAY_MS,
-        queue: [...queue.slice(0, nextIndex), ...queue.slice(nextIndex + 1)],
-      };
-    }
-  }
-  const revision = playback.revision + 1;
-  await ctx.db.patch("roomPlayback", playback._id, {
-    state,
-    revision,
-    queueRevision: playback.queueRevision + 1,
+  await applyPlaybackTransition(ctx, playback, {
+    kind: "advance",
+    currentKey: args.currentKey,
+    expectedRevision: args.expectedRevision,
+    requirePlaying: args.requirePlaying,
   });
-  await scheduleIfNewCurrent(ctx, args.roomId, playback.state, state, revision, now);
 }
 
 export const advance = mutation({
@@ -605,8 +490,14 @@ export const finishIfCurrent = internalMutation({
   args: { roomId: v.id("rooms"), currentKey: v.string(), expectedRevision: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const playback = await playbackForRoom(ctx, args.roomId);
-    if (isPlaying(playback.state)) await advanceRoomPlayback(ctx, args);
+    const playback = await optionalPlaybackForRoom(ctx, args.roomId);
+    if (!playback) return null;
+    await applyPlaybackTransition(ctx, playback, {
+      kind: "advance",
+      currentKey: args.currentKey,
+      expectedRevision: args.expectedRevision,
+      requirePlaying: true,
+    });
     return null;
   },
 });
@@ -617,37 +508,10 @@ export const remove = mutation({
   handler: async (ctx, { roomId, queueItemKey }) => {
     await requireRoomAction(ctx, roomId, capabilities.rooms.removeFromQueue);
     const playback = await playbackForRoom(ctx, roomId);
-    const queue = queueItems(playback.state);
-    if (!queue.some((item) => item.key === queueItemKey)) throw new Error("Queue item not found");
-    const state = {
-      ...playback.state,
-      queue: queue.filter((item) => item.key !== queueItemKey),
-    } as PlaybackState;
-    await ctx.db.patch("roomPlayback", playback._id, {
-      state,
-      queueRevision: playback.queueRevision + 1,
-    });
+    await applyPlaybackTransition(ctx, playback, { kind: "remove", queueItemKey });
     return null;
   },
 });
-
-export function moveQueueItem<T extends { key: string }>(
-  queue: readonly T[],
-  queueItemKey: string,
-  beforeItemKey: string | null,
-): T[] | null {
-  const moving = queue.find((item) => item.key === queueItemKey);
-  if (!moving) return null;
-  const remaining = queue.filter((item) => item.key !== queueItemKey);
-  const targetIndex =
-    beforeItemKey === null
-      ? remaining.length
-      : remaining.findIndex((item) => item.key === beforeItemKey);
-  if (targetIndex < 0) return null;
-  const reordered = [...remaining.slice(0, targetIndex), moving, ...remaining.slice(targetIndex)];
-  if (reordered.every((item, index) => item.key === queue[index]!.key)) return null;
-  return reordered;
-}
 
 export const reorder = mutation({
   args: {
@@ -660,12 +524,10 @@ export const reorder = mutation({
   handler: async (ctx, { roomId, queueItemKey, beforeItemKey }) => {
     await requireRoomAction(ctx, roomId, capabilities.rooms.reorderQueue);
     const playback = await playbackForRoom(ctx, roomId);
-    const reordered = moveQueueItem(queueItems(playback.state), queueItemKey, beforeItemKey);
-    if (!reordered) return null;
-    const state = { ...playback.state, queue: reordered } as PlaybackState;
-    await ctx.db.patch("roomPlayback", playback._id, {
-      state,
-      queueRevision: playback.queueRevision + 1,
+    await applyPlaybackTransition(ctx, playback, {
+      kind: "reorder",
+      queueItemKey,
+      beforeItemKey,
     });
     return null;
   },
@@ -682,16 +544,19 @@ export const setLyrics = mutation({
     await requireRoomAction(ctx, roomId, capabilities.rooms.controlPlayback);
     const playback = await playbackForRoom(ctx, roomId);
     const current = currentItem(playback.state);
-    if (!current) throw new Error("Nothing is playing");
+    if (!current) throw roomError(roomErrorCodes.NOTHING_PLAYING, "Nothing is playing");
     const roomMedia = await ctx.db.get("roomMedia", current.roomMedia);
-    if (!roomMedia || roomMedia.room !== roomId) throw new Error("Room media item not found");
+    if (!roomMedia || roomMedia.room !== roomId) {
+      throw roomError(roomErrorCodes.ROOM_MEDIA_NOT_FOUND, "Room media item not found");
+    }
     if (lyricsId !== null) {
       const tracks = await ctx.db
         .query("mediaLyricTracks")
         .withIndex("by_asset", (q) => q.eq("asset", current.asset))
         .take(20);
-      if (!tracks.some((track) => track.source === lyricsId && track.state === "ready"))
-        throw new Error("Lyrics track not found");
+      if (!tracks.some((track) => track.source === lyricsId && track.state === "ready")) {
+        throw roomError(roomErrorCodes.LYRICS_TRACK_NOT_FOUND, "Lyrics track not found");
+      }
     }
     await ctx.db.patch("roomMedia", roomMedia._id, {
       selectedLyricsId: lyricsId ?? undefined,
@@ -700,22 +565,6 @@ export const setLyrics = mutation({
     return null;
   },
 });
-
-async function upsertRoomOccupancy(
-  ctx: MutationCtx,
-  roomId: Id<"rooms">,
-  patch: { occupied: boolean; presenceCheckAt?: number },
-) {
-  const existing = await ctx.db
-    .query("roomOccupancy")
-    .withIndex("by_room", (q) => q.eq("room", roomId))
-    .unique();
-  if (existing) {
-    await ctx.db.patch("roomOccupancy", existing._id, patch);
-  } else {
-    await ctx.db.insert("roomOccupancy", { room: roomId, ...patch });
-  }
-}
 
 async function schedulePresenceCheck(ctx: MutationCtx, playback: Doc<"roomPlayback">) {
   const checkAt = Date.now() + PRESENCE_CHECK_INTERVAL_MS;
@@ -739,107 +588,18 @@ export async function markRoomOccupied(ctx: MutationCtx, roomId: Id<"rooms">) {
     .unique();
   if (occupancy?.occupied) return;
 
-  const playback = await playbackForRoom(ctx, roomId);
-  if (playback.state.kind !== "empty") {
-    await upsertRoomOccupancy(ctx, roomId, {
-      occupied: true,
-      presenceCheckAt: playback.state.presenceCheckAt,
-    });
-    return;
-  }
-  const now = Date.now();
-  const checkAt = now + PRESENCE_CHECK_INTERVAL_MS;
-  const generation = playback.state.occupancyGeneration + 1;
-  const { transport, queue } = playback.state;
-  let state: PlaybackState;
-  if (transport.kind === "playing") {
-    state = {
-      kind: "occupiedPlaying",
-      occupancyGeneration: generation,
-      current: transport.current,
-      anchorPositionMs: transport.anchorPositionMs,
-      anchorUpdatedAt: transport.anchorUpdatedAt,
-      queue,
-    };
-  } else if (transport.kind === "paused") {
-    state = {
-      kind: "occupiedPaused",
-      occupancyGeneration: generation,
-      current: transport.current,
-      anchorPositionMs: transport.anchorPositionMs,
-      anchorUpdatedAt: transport.anchorUpdatedAt,
-      reason: transport.reason,
-      queue,
-    };
-  } else {
-    const waiting = {
-      kind: "occupiedWaiting",
-      occupancyGeneration: generation,
-      queue: [],
-    } as Extract<PlaybackState, { kind: "occupiedWaiting" }>;
-    state = promoteReadyFromOccupiedQueue(waiting, queue, now);
-  }
-  const revision =
-    playback.revision + (currentItem(state)?.key !== currentItem(playback.state)?.key ? 1 : 0);
-  await Promise.all([
-    ctx.db.patch("roomPlayback", playback._id, { state, revision }),
-    upsertRoomOccupancy(ctx, roomId, { occupied: true, presenceCheckAt: checkAt }),
-  ]);
-  await ctx.scheduler.runAfter(PRESENCE_CHECK_INTERVAL_MS, internal.playback.checkPresence, {
-    roomId,
-    checkAt,
-  });
-  await scheduleIfNewCurrent(ctx, roomId, playback.state, state, revision, now);
+  const playback = await optionalPlaybackForRoom(ctx, roomId);
+  if (!playback) return;
+  await applyPlaybackTransition(ctx, playback, { kind: "markOccupied" });
 }
 
 async function markRoomEmpty(ctx: MutationCtx, playback: Doc<"roomPlayback">) {
-  if (playback.state.kind === "empty") return;
-  const now = Date.now();
-  const generation = playback.state.occupancyGeneration + 1;
-  const current = currentItem(playback.state);
-  const timing = activeTiming(playback.state);
-  const transport =
-    current && timing
-      ? isPlaying(playback.state)
-        ? {
-            kind: "playing" as const,
-            current,
-            anchorPositionMs: timing.anchorPositionMs,
-            anchorUpdatedAt: timing.anchorUpdatedAt,
-          }
-        : {
-            kind: "paused" as const,
-            current,
-            anchorPositionMs: timing.anchorPositionMs,
-            anchorUpdatedAt: timing.anchorUpdatedAt,
-            reason: "user" as const,
-          }
-      : { kind: "idle" as const };
-  const state: PlaybackState = {
-    kind: "empty",
-    emptySince: now,
-    occupancyGeneration: generation,
-    transport,
-    queue: queueItems(playback.state),
-  };
-  await Promise.all([
-    ctx.db.patch("roomPlayback", playback._id, { state }),
-    upsertRoomOccupancy(ctx, playback.room, { occupied: false, presenceCheckAt: undefined }),
-  ]);
-  await Promise.all([
-    ctx.scheduler.runAfter(EMPTY_PAUSE_GRACE_MS, internal.playback.pauseIfEmpty, {
-      roomId: playback.room,
-      occupancyGeneration: generation,
-    }),
-    ctx.scheduler.runAfter(EMPTY_ROOM_LIFETIME_MS, internal.playback.deleteIfEmpty, {
-      roomId: playback.room,
-      occupancyGeneration: generation,
-    }),
-  ]);
+  await applyPlaybackTransition(ctx, playback, { kind: "markEmpty" });
 }
 
 export async function observeRoomPresence(ctx: MutationCtx, roomId: Id<"rooms">) {
-  const playback = await playbackForRoom(ctx, roomId);
+  const playback = await optionalPlaybackForRoom(ctx, roomId);
+  if (!playback) return;
   const online = await presence.listRoom(ctx, roomId, true, 1);
   if (online.length > 0) await markRoomOccupied(ctx, roomId);
   else await markRoomEmpty(ctx, playback);
@@ -868,12 +628,13 @@ export const checkPresence = internalMutation({
   returns: v.null(),
   handler: async (ctx, { roomId, checkAt }) => {
     const [playback, occupancy] = await Promise.all([
-      playbackForRoom(ctx, roomId),
+      optionalPlaybackForRoom(ctx, roomId),
       ctx.db
         .query("roomOccupancy")
         .withIndex("by_room", (q) => q.eq("room", roomId))
         .unique(),
     ]);
+    if (!playback) return null;
     const expectedCheckAt =
       occupancy?.presenceCheckAt ??
       (playback.state.kind === "empty" ? undefined : playback.state.presenceCheckAt);
@@ -889,28 +650,9 @@ export const pauseIfEmpty = internalMutation({
   args: { roomId: v.id("rooms"), occupancyGeneration: v.number() },
   returns: v.null(),
   handler: async (ctx, { roomId, occupancyGeneration }) => {
-    const playback = await playbackForRoom(ctx, roomId);
-    const state = playback.state;
-    if (
-      state.kind !== "empty" ||
-      state.occupancyGeneration !== occupancyGeneration ||
-      state.transport.kind !== "playing"
-    )
-      return null;
-    const now = Date.now();
-    await ctx.db.patch("roomPlayback", playback._id, {
-      state: {
-        ...state,
-        transport: {
-          kind: "paused",
-          current: state.transport.current,
-          anchorPositionMs: projectedPositionMs(state, now),
-          anchorUpdatedAt: now,
-          reason: "room_empty",
-        },
-      },
-      revision: playback.revision + 1,
-    });
+    const playback = await optionalPlaybackForRoom(ctx, roomId);
+    if (!playback) return null;
+    await applyPlaybackTransition(ctx, playback, { kind: "pauseIfEmpty", occupancyGeneration });
     return null;
   },
 });
@@ -919,8 +661,9 @@ export const deleteIfEmpty = internalMutation({
   args: { roomId: v.id("rooms"), occupancyGeneration: v.number() },
   returns: v.null(),
   handler: async (ctx, { roomId, occupancyGeneration }) => {
-    const playback = await playbackForRoom(ctx, roomId);
+    const playback = await optionalPlaybackForRoom(ctx, roomId);
     if (
+      !playback ||
       playback.state.kind !== "empty" ||
       playback.state.occupancyGeneration !== occupancyGeneration
     )
@@ -979,31 +722,16 @@ export const onRoomMediaReady = internalMutation({
   handler: async (ctx, { roomMediaId, assetId }) => {
     const roomMedia = await ctx.db.get("roomMedia", roomMediaId);
     if (!roomMedia || roomMedia.asset !== assetId) return null;
-    const playback = await playbackForRoom(ctx, roomMedia.room);
-    const matching = queueItems(playback.state).find((item) => item.roomMedia === roomMediaId);
-    if (!matching) return null;
-    const replacement = await readyItemForRoomMedia(ctx, roomMediaId, matching);
-    if (!replacement) return null;
-    const now = Date.now();
-    const state = replaceQueuedMedia(
-      playback.state,
+    const playback = await optionalPlaybackForRoom(ctx, roomMedia.room);
+    if (!playback) return null;
+    if (!queueItems(playback.state).some((item) => item.roomMedia === roomMediaId)) return null;
+    const readyTemplate = await readyTemplateForRoomMedia(ctx, roomMediaId);
+    if (!readyTemplate) return null;
+    await applyPlaybackTransition(ctx, playback, {
+      kind: "mediaReady",
       roomMediaId,
-      (item) => ({
-        ...replacement,
-        key: item.key,
-        addedBy: item.addedBy,
-        createdAt: item.createdAt,
-      }),
-      now,
-    );
-    const revision =
-      playback.revision + (currentItem(state)?.key !== currentItem(playback.state)?.key ? 1 : 0);
-    await ctx.db.patch("roomPlayback", playback._id, {
-      state,
-      revision,
-      queueRevision: playback.queueRevision + 1,
+      readyTemplate,
     });
-    await scheduleIfNewCurrent(ctx, roomMedia.room, playback.state, state, revision, now);
     return null;
   },
 });
@@ -1018,40 +746,16 @@ export const onRoomMediaFailed = internalMutation({
   handler: async (ctx, { roomMediaId, jobId, message }) => {
     const roomMedia = await ctx.db.get("roomMedia", roomMediaId);
     if (!roomMedia || roomMedia.job !== jobId) return null;
-    const playback = await playbackForRoom(ctx, roomMedia.room);
-    const matching = queueItems(playback.state).find((item) => item.roomMedia === roomMediaId);
-    if (!matching) return null;
-    const replacement = await readyItemForRoomMedia(ctx, roomMediaId, matching);
-    const now = Date.now();
-    const state = replaceQueuedMedia(
-      playback.state,
+    const playback = await optionalPlaybackForRoom(ctx, roomMedia.room);
+    if (!playback) return null;
+    if (!queueItems(playback.state).some((item) => item.roomMedia === roomMediaId)) return null;
+    const fallbackReadyTemplate = await readyTemplateForRoomMedia(ctx, roomMediaId);
+    await applyPlaybackTransition(ctx, playback, {
+      kind: "mediaFailed",
       roomMediaId,
-      (item) =>
-        replacement
-          ? {
-              ...replacement,
-              key: item.key,
-              addedBy: item.addedBy,
-              createdAt: item.createdAt,
-            }
-          : {
-              key: item.key,
-              roomMedia: item.roomMedia,
-              addedBy: item.addedBy,
-              createdAt: item.createdAt,
-              kind: "failed",
-              message,
-            },
-      now,
-    );
-    const revision =
-      playback.revision + (currentItem(state)?.key !== currentItem(playback.state)?.key ? 1 : 0);
-    await ctx.db.patch("roomPlayback", playback._id, {
-      state,
-      revision,
-      queueRevision: playback.queueRevision + 1,
+      message,
+      fallbackReadyTemplate,
     });
-    await scheduleIfNewCurrent(ctx, roomMedia.room, playback.state, state, revision, now);
     return null;
   },
 });
