@@ -595,4 +595,39 @@ describe("room playback aggregate", () => {
     const afterNoop = (await t.run((ctx) => ctx.db.get("roomPlayback", playbackId)))!;
     expect(afterNoop.queueRevision).toBe(beforeNoop.queueRevision);
   });
+
+  test("scheduled internal mutations safely no-op after a room is deleted", async () => {
+    const t = convexTest(schema, modules);
+    const { roomId, playbackId } = await seedRoom(t, false);
+    const media = await createRoomMedia(t, roomId, "processing");
+    const association = (await t.run((ctx) => ctx.db.get("roomMedia", media)))!;
+    await t.run(async (ctx) => {
+      await ctx.db.delete("roomPlayback", playbackId);
+      await ctx.db.delete("rooms", roomId);
+    });
+
+    await expect(
+      t.mutation(internal.playback.finishIfCurrent, {
+        roomId,
+        currentKey: "k1",
+        expectedRevision: 0,
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      t.mutation(internal.playback.checkPresence, { roomId, checkAt: Date.now() }),
+    ).resolves.toBeNull();
+    await expect(
+      t.mutation(internal.playback.pauseIfEmpty, { roomId, occupancyGeneration: 0 }),
+    ).resolves.toBeNull();
+    await expect(
+      t.mutation(internal.playback.deleteIfEmpty, { roomId, occupancyGeneration: 0 }),
+    ).resolves.toBeNull();
+    await expect(
+      t.mutation(internal.playback.onRoomMediaFailed, {
+        roomMediaId: media,
+        jobId: association.job,
+        message: "late failure",
+      }),
+    ).resolves.toBeNull();
+  });
 });

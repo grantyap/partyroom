@@ -1,4 +1,5 @@
 import { capabilities, type Capability } from "@partyroom/capabilities";
+import { roomError, roomErrorCodes } from "./roomErrors";
 
 export { capabilities } from "@partyroom/capabilities";
 export type { Capability, RoomPermission } from "@partyroom/capabilities";
@@ -20,6 +21,6 @@ export function requireCapability(
 	capability: Capability,
 ) {
 	if (!getCapabilities(user).includes(capability)) {
-		throw new Error("Unauthorized");
+		throw roomError(roomErrorCodes.UNAUTHORIZED, "Unauthorized");
 	}
 }

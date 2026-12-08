@@ -14,6 +14,7 @@ import {
 import { activities, managedWorkflow } from "../activities/workflowManager";
 import { capabilities } from "../capabilities";
 import { enqueueRoomMedia } from "../playback";
+import { roomError, roomErrorCodes } from "../roomErrors";
 import { requireRoomAction } from "../rooms";
 import { getMediaEnrichment } from "./domain/assets";
 import {
@@ -112,7 +113,9 @@ export const request = internalMutation({
   }),
   handler: async (ctx, args) => {
     const { user } = await requireRoomAction(ctx, args.roomId, capabilities.rooms.addToQueue);
-    if (user._id !== args.requestedBy) throw new Error("Unauthorized");
+    if (user._id !== args.requestedBy) {
+      throw roomError(roomErrorCodes.UNAUTHORIZED, "Unauthorized");
+    }
     const result = await createOrJoinMedia(ctx, args);
     if (result.created && !isDraining()) {
       const workflowId = await managedWorkflow.start(
@@ -151,7 +154,9 @@ export const removeFromRoom = mutation({
       .query("roomPlayback")
       .withIndex("by_room", (q) => q.eq("room", args.roomId))
       .unique();
-    if (!playback) throw new Error("Room playback state not found");
+    if (!playback) {
+      throw roomError(roomErrorCodes.ROOM_PLAYBACK_NOT_FOUND, "Room playback state not found");
+    }
     const current =
       playback.state.kind === "occupiedPlaying" || playback.state.kind === "occupiedPaused"
         ? playback.state.current
@@ -162,7 +167,7 @@ export const removeFromRoom = mutation({
       current?.roomMedia === args.roomMediaId ||
       playback.state.queue.some((item) => item.roomMedia === args.roomMediaId)
     ) {
-      throw new Error("Remove this media from playback first");
+      throw roomError(roomErrorCodes.MEDIA_IN_PLAYBACK, "Remove this media from playback first");
     }
     await removeRoomMedia(ctx, args);
     return null;
