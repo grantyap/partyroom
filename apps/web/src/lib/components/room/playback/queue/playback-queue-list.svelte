@@ -37,6 +37,7 @@ working.
 	import { DragDropProvider, type DragDropEvents } from "@dnd-kit-svelte/svelte";
 	import { isSortable } from "@dnd-kit-svelte/svelte/sortable";
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
+	import { formatRoomError } from "@partyroom/backend/convex/roomErrors";
 	import { useMutation } from "convex-svelte";
 	import type { Snippet } from "svelte";
 	import type { HTMLAttributes } from "svelte/elements";
@@ -127,8 +128,7 @@ working.
 				},
 			);
 		} catch (cause) {
-			error =
-				cause instanceof Error ? cause.message : "Unable to reorder queue";
+			error = formatRoomError(cause, "Unable to reorder queue");
 		}
 	}
 </script>

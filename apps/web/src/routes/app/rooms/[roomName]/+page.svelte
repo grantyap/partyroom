@@ -32,6 +32,7 @@
 	import { useAuth } from "@mmailaender/convex-better-auth-svelte/svelte";
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
 	import type { Id } from "@partyroom/backend/convex/_generated/dataModel.js";
+	import { isRoomError, roomErrorCodes } from "@partyroom/backend/convex/roomErrors";
 	import { useMutation, useQuery } from "convex-svelte";
 	import type { PageProps } from "./$types";
 
@@ -76,10 +77,14 @@
 		hasCapability(data.user, capabilities.rooms.list),
 	);
 	const isGuest = $derived(data.user?.isAnonymous === true);
-	const premiumRequired = $derived(room.error?.message.includes("Premium subscription required") || playback.error?.message.includes("Premium subscription required") || (!room.data && data.premiumRequired));
+	const premiumRequired = $derived(
+		isRoomError(room.error, roomErrorCodes.PREMIUM_REQUIRED) ||
+			isRoomError(playback.error, roomErrorCodes.PREMIUM_REQUIRED) ||
+			(!room.data && data.premiumRequired),
+	);
 	const roomError = $derived.by(() => {
 		if (!room.error) return null;
-		return room.error.message.toLowerCase().includes("room not found")
+		return isRoomError(room.error, roomErrorCodes.ROOM_NOT_FOUND)
 			? "This room does not exist or is no longer available."
 			: "Unable to load this room.";
 	});

@@ -1,5 +1,6 @@
 import { createConvexHttpClient } from "@mmailaender/convex-better-auth-svelte/sveltekit";
 import { api } from "@partyroom/backend/convex/_generated/api.js";
+import { parseRoomError, roomErrorCodes } from "@partyroom/backend/convex/roomErrors";
 import { error } from "@sveltejs/kit";
 import type { PageServerLoad } from "./$types";
 
@@ -17,16 +18,11 @@ export const load: PageServerLoad = async ({ params, parent }) => {
     try {
       return await client.mutation(api.rooms.recordRoomVisitByName, { name: roomName });
     } catch (err) {
-      if (!(err instanceof Error)) {
-        throw err;
-      }
-
-      if (err.message.includes("Premium subscription required")) {
+      const roomErr = parseRoomError(err);
+      if (roomErr?.code === roomErrorCodes.PREMIUM_REQUIRED) {
         return null;
       }
-
-      // TODO: Maybe create a custom AppError so we can statically check this.
-      if (err.message.toLowerCase().includes("room not found")) {
+      if (roomErr?.code === roomErrorCodes.ROOM_NOT_FOUND) {
         error(404, "Not Found");
       }
 

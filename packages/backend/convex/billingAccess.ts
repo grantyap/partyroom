@@ -1,6 +1,7 @@
 import { components } from "./_generated/api";
 import { env, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { isAnonymousUser } from "./capabilities";
+import { roomError, roomErrorCodes } from "./roomErrors";
 
 export const RENEWAL_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -87,5 +88,5 @@ export async function requirePremium(ctx: QueryCtx | MutationCtx, user: BillingU
   const access = await getPremiumAccess(ctx, user);
   // Mutations enforce the exact deadline even if the scheduled expiry write is delayed.
   if (!access.premium || ("scheduler" in ctx && access.accessUntil <= Date.now()))
-    throw new Error("Premium subscription required");
+    throw roomError(roomErrorCodes.PREMIUM_REQUIRED, "Premium subscription required");
 }

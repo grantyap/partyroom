@@ -5,9 +5,10 @@ import type { Doc } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { authComponent, getCurrentUserImpl } from "./auth";
 import { capabilities, requireCapability, type RoomPermission } from "./capabilities";
+import { createInitialPlayback } from "./playbackState";
+import { roomError, roomErrorCodes } from "./roomErrors";
 import {
   defaultRoomMemberPermissions,
-  EMPTY_ROOM_LIFETIME_MS,
   roomMemberPermissionsSchema,
 } from "./rooms.schema";
 
@@ -45,14 +46,14 @@ export const getRoomByName = query({
   handler: async (ctx, { name }) => {
     const user = await getCurrentUserImpl(ctx);
     if (!user) {
-      throw new Error("Unauthenticated");
+      throw roomError(roomErrorCodes.UNAUTHENTICATED, "Unauthenticated");
     }
     const room = await ctx.db
       .query("rooms")
       .withIndex("by_name", (q) => q.eq("name", name))
       .first();
     if (!room) {
-      throw new Error("Room not found");
+      throw roomError(roomErrorCodes.ROOM_NOT_FOUND, "Room not found");
     }
 
     requireRoomPermission({
@@ -74,7 +75,7 @@ export const getRooms = query({
   handler: async (ctx) => {
     const user = await getCurrentUserImpl(ctx);
     if (!user) {
-      throw new Error("Unauthenticated");
+      throw roomError(roomErrorCodes.UNAUTHENTICATED, "Unauthenticated");
     }
     requireCapability(user, capabilities.rooms.list);
 
@@ -98,7 +99,7 @@ export const getRecentRooms = query({
   handler: async (ctx) => {
     const user = await getCurrentUserImpl(ctx);
     if (!user) {
-      throw new Error("Unauthenticated");
+      throw roomError(roomErrorCodes.UNAUTHENTICATED, "Unauthenticated");
     }
     requireCapability(user, capabilities.rooms.list);
 
@@ -146,7 +147,7 @@ export const recordRoomVisitByName = mutation({
   handler: async (ctx, { name }) => {
     const user = await getCurrentUserImpl(ctx);
     if (!user) {
-      throw new Error("Unauthenticated");
+      throw roomError(roomErrorCodes.UNAUTHENTICATED, "Unauthenticated");
     }
 
     const room = await recordRoomVisitByNameForUser(ctx, name, user._id);
@@ -166,7 +167,7 @@ export async function recordRoomVisitByNameForUser(
     .withIndex("by_name", (q) => q.eq("name", name))
     .first();
   if (!room) {
-    throw new Error("Room not found");
+    throw roomError(roomErrorCodes.ROOM_NOT_FOUND, "Room not found");
   }
 
   if (room.owner !== userId) {
@@ -196,7 +197,7 @@ export const createRoom = mutation({
   handler: async (ctx, { name, memberPermissions }) => {
     const user = await getCurrentUserImpl(ctx);
     if (!user) {
-      throw new Error("Unauthenticated");
+      throw roomError(roomErrorCodes.UNAUTHENTICATED, "Unauthenticated");
     }
 
     requireCapability(user, capabilities.rooms.create);
@@ -209,22 +210,19 @@ export const createRoom = mutation({
     });
 
     const now = Date.now();
+    const initial = createInitialPlayback(now);
     await ctx.db.insert("roomPlayback", {
       room,
-      state: {
-        kind: "empty",
-        emptySince: now,
-        occupancyGeneration: 0,
-        transport: { kind: "idle" },
-        queue: [],
-      },
-      revision: 0,
-      queueRevision: 0,
+      ...initial.record,
     });
-    await ctx.scheduler.runAfter(EMPTY_ROOM_LIFETIME_MS, internal.playback.deleteIfEmpty, {
-      roomId: room,
-      occupancyGeneration: 0,
-    });
+    for (const effect of initial.effects) {
+      if (effect.kind === "scheduleDeleteIfEmpty") {
+        await ctx.scheduler.runAfter(effect.delayMs, internal.playback.deleteIfEmpty, {
+          roomId: room,
+          occupancyGeneration: effect.occupancyGeneration,
+        });
+      }
+    }
 
     return { id: room, name: roomName };
   },
@@ -265,7 +263,7 @@ export function userHasRoomPermission(opts: {
 
 export const requireRoomPermission = (...args: Parameters<typeof userHasRoomPermission>) => {
   if (!userHasRoomPermission(...args)) {
-    throw new Error("Unauthorized");
+    throw roomError(roomErrorCodes.UNAUTHORIZED, "Unauthorized");
   }
 };
 
@@ -275,9 +273,9 @@ export async function requireRoomAction(
   permission: RoomPermission,
 ) {
   const user = await getCurrentUserImpl(ctx);
-  if (!user) throw new Error("Unauthenticated");
+  if (!user) throw roomError(roomErrorCodes.UNAUTHENTICATED, "Unauthenticated");
   const room = await ctx.db.get("rooms", roomId);
-  if (!room) throw new Error("Room not found");
+  if (!room) throw roomError(roomErrorCodes.ROOM_NOT_FOUND, "Room not found");
   requireRoomPermission({ user: user._id, room, permission });
   return { room, user };
 }

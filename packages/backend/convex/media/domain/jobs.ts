@@ -19,6 +19,8 @@ import type { stageResult } from "../validators";
 import type { Infer } from "convex/values";
 import { workflowVersion } from "../../migration/workflowRouting";
 import { isDraining } from "../../migration/drain";
+import { transitionPlayback } from "../../playbackState";
+import { roomError } from "../../roomErrors";
 
 // v5 emits browser-friendly H.264/AAC MP4s instead of preserving the source
 // video codec. Keep prior assets on their original cache version.
@@ -202,25 +204,22 @@ export async function requeueRoomMedia(
     .query("roomPlayback")
     .withIndex("by_room", (q) => q.eq("room", roomId))
     .unique();
-  if (
-    playback &&
-    playback.state.queue.some((item) => item.roomMedia === roomMediaId && item.kind === "failed")
-  ) {
-    const queue = playback.state.queue.map((item) =>
-      item.roomMedia === roomMediaId && item.kind === "failed"
-        ? {
-            key: item.key,
-            roomMedia: item.roomMedia,
-            addedBy: item.addedBy,
-            createdAt: item.createdAt,
-            kind: "processing" as const,
-          }
-        : item,
+  if (playback) {
+    const result = transitionPlayback(
+      {
+        state: playback.state,
+        revision: playback.revision,
+        queueRevision: playback.queueRevision,
+      },
+      { kind: "requeueFailedMedia", roomMediaId },
+      now,
     );
-    await ctx.db.patch("roomPlayback", playback._id, {
-      state: { ...playback.state, queue } as Doc<"roomPlayback">["state"],
-      queueRevision: playback.queueRevision + 1,
-    });
+    if (!result.ok) {
+      throw roomError(result.error.code, result.error.message);
+    }
+    if (result.changed) {
+      await ctx.db.patch("roomPlayback", playback._id, result.record);
+    }
   }
   await deleteUnreferencedFailedRevision(ctx, job);
   return jobId;

@@ -19,6 +19,7 @@ custom queue layout. It renders nothing when the current user cannot add songs.
 	import { cn } from "#lib/utils.js";
 	import { Plus } from "@lucide/svelte";
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
+	import { formatRoomError } from "@partyroom/backend/convex/roomErrors";
 	import { useAction } from "convex-svelte";
 	import type { HTMLAttributes } from "svelte/elements";
 	import { usePlayback } from "../context.svelte";
@@ -47,7 +48,7 @@ custom queue layout. It renders nothing when the current user cannot add songs.
 			});
 			sourceUrl = "";
 		} catch (cause) {
-			error = cause instanceof Error ? cause.message : "Unable to add song";
+			error = formatRoomError(cause, "Unable to add song");
 		} finally {
 			submitting = false;
 		}
