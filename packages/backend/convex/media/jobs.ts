@@ -549,10 +549,23 @@ export const listRoomMedia = query({
         const enrichment = asset ? await getMediaEnrichment(ctx, asset._id) : null;
         // Queued items that are no longer processing in playback do not render
         // per-step progress, so skip loading workflow journals and activity
-        // rows for them. Keep loading steps while playback still marks the
+        // rows for them. Keep loading core steps while playback still marks a
         // queue item as processing so progress never flashes 100% -> 0%
-        // between job completion and playback promotion.
-        const needsSteps = !queuedOnly || processingRoomMediaIds.has(association._id);
+        // between job completion and playback promotion, and load active
+        // enrichment steps for the currently playing item so the Lyrics panel
+        // can show live transcription and alignment progress.
+        const isCurrentEnriching =
+          association._id === currentRoomMediaId &&
+          (enrichment?.state === "queued" || enrichment?.state === "processing");
+        const stepWorkflowIds = !queuedOnly
+          ? [job?.workflowId, enrichment?.workflowId]
+          : [
+              ...(processingRoomMediaIds.has(association._id) ? [job?.workflowId] : []),
+              ...(isCurrentEnriching ? [enrichment?.workflowId] : []),
+            ];
+        const needsSteps = stepWorkflowIds.some(
+          (workflowId) => typeof workflowId === "string",
+        );
         const [
           managedSteps,
           sourceUrl,
@@ -563,12 +576,7 @@ export const listRoomMedia = query({
           musicXmlUrl,
           lyrics,
         ] = await Promise.all([
-          needsSteps
-            ? workflowProgressSteps(
-                ctx,
-                queuedOnly ? [job?.workflowId] : [job?.workflowId, enrichment?.workflowId],
-              )
-            : Promise.resolve([]),
+          needsSteps ? workflowProgressSteps(ctx, stepWorkflowIds) : Promise.resolve([]),
           asset && includeFullMedia
             ? mediaArtifactUrl(ctx, asset.sourceArtifactId)
             : Promise.resolve(null),

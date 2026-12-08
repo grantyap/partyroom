@@ -117,6 +117,7 @@ spacing, or other layout.
 			instrumentalUrl: current.instrumentalUrl,
 			lyrics: detail?.lyrics ?? [],
 			enrichmentState: detail?.enrichmentState ?? null,
+			steps: detail?.steps ?? [],
 			selectedLyricsId: detail?.selectedLyricsId,
 			lyricsOffsetMs: detail?.lyricsOffsetMs ?? 0,
 		};

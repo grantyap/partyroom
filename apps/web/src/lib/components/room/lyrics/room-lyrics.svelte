@@ -5,7 +5,12 @@
 	import * as RoomTabs from "#lib/components/room/tabs/index.js";
 	import { ScrollFollow } from "#lib/components/scroll-follow.svelte.js";
 	import { Button } from "#lib/components/ui/button/index.js";
-	import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+	import { Progress } from "#lib/components/ui/progress/index.js";
+	import { LoaderCircle, RefreshCw, Timer } from "@lucide/svelte";
+	import {
+		getLyricsAlignmentProgress,
+		getLyricsGenerationProgress,
+	} from "./lyrics-progress";
 
 	let { active = true }: { active?: boolean } = $props();
 
@@ -17,6 +22,33 @@
 	let lastActiveCueIndex = -1;
 	let wasActive = false;
 	let trackId = "";
+	let currentTime = $state(Date.now());
+
+	const generationProgress = $derived(
+		getLyricsGenerationProgress(
+			playbackContext.currentMedia?.enrichmentState,
+			playbackContext.currentMedia?.steps ?? [],
+			currentTime,
+		),
+	);
+	const alignmentProgress = $derived(
+		getLyricsAlignmentProgress(
+			playbackContext.currentMedia?.enrichmentState,
+			playbackContext.currentMedia?.steps ?? [],
+		),
+	);
+	const isTrackingProgress = $derived(
+		active && !lyrics.selectedLyrics && generationProgress !== null,
+	);
+
+	$effect(() => {
+		if (!isTrackingProgress) return;
+		currentTime = Date.now();
+		const timer = window.setInterval(() => {
+			currentTime = Date.now();
+		}, 1_000);
+		return () => window.clearInterval(timer);
+	});
 
 	function getCurrentLineScrollTop() {
 		const line =
@@ -78,8 +110,23 @@
 
 <section class="flex h-full min-h-0 flex-col" data-slot="room-lyrics">
 	{#if playbackContext.currentMedia?.lyrics.length}
-		<div class="shrink-0 border-b px-4 py-1.5">
+		<div class="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-1.5">
 			<PlaybackLyrics />
+			{#if alignmentProgress}
+				<span
+					class="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+					role="status"
+					title={alignmentProgress.detail}
+				>
+					<LoaderCircle
+						class="size-3 shrink-0 animate-spin text-primary"
+						aria-hidden="true"
+					/>
+					<span class="tabular-nums">
+						Syncing words… {alignmentProgress.progress}%
+					</span>
+				</span>
+			{/if}
 		</div>
 	{/if}
 	<div class="relative min-h-0 flex-1">
@@ -109,14 +156,64 @@
 					{lyrics.error}
 				</div>
 			{:else if !lyrics.selectedLyrics}
-				<div
-					class="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground"
-				>
-					{playbackContext.currentMedia?.enrichmentState === "queued" ||
-					playbackContext.currentMedia?.enrichmentState === "processing"
-						? "Generating synced lyrics…"
-						: "No synced lyrics available."}
-				</div>
+				{#if generationProgress}
+					<div class="flex h-full items-center justify-center p-6">
+						<div
+							class="w-full max-w-xs space-y-3 rounded-xl border bg-muted/20 p-4 text-left"
+							role="status"
+						>
+							<div class="flex items-center justify-between gap-2 text-sm">
+								<span class="flex min-w-0 items-center gap-2 font-medium text-foreground">
+									<LoaderCircle
+										class="size-4 shrink-0 animate-spin text-primary"
+										aria-hidden="true"
+									/>
+									<span class="truncate">{generationProgress.heading}</span>
+								</span>
+								{#if generationProgress.elapsed}
+									<span
+										class="flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground"
+									>
+										<Timer class="size-3" aria-hidden="true" />
+										{generationProgress.elapsed}
+									</span>
+								{:else if generationProgress.statusLabel}
+									<span class="shrink-0 text-xs text-muted-foreground">
+										{generationProgress.statusLabel}
+									</span>
+								{/if}
+							</div>
+
+							{#if generationProgress.progress !== null}
+								<div class="flex items-center gap-2">
+									<Progress
+										value={generationProgress.progress}
+										aria-label={`${generationProgress.heading} ${generationProgress.progress}%`}
+										class="h-2 flex-1"
+									/>
+									<output
+										class="w-9 text-end text-xs tabular-nums text-muted-foreground"
+									>
+										{generationProgress.progress}%
+									</output>
+								</div>
+							{/if}
+
+							<p
+								class="truncate text-xs text-muted-foreground"
+								title={generationProgress.detail}
+							>
+								{generationProgress.detail}
+							</p>
+						</div>
+					</div>
+				{:else}
+					<div
+						class="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground"
+					>
+						No synced lyrics available.
+					</div>
+				{/if}
 			{:else if lyrics.cues.length === 0}
 				<div
 					class="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground"
@@ -152,7 +249,7 @@
 				class="absolute bottom-3 left-1/2 -translate-x-1/2 shadow-md"
 				onclick={() => void scrollFollow.sync()}
 			>
-				<RefreshCwIcon />
+				<RefreshCw />
 				Sync
 			</Button>
 		{/if}

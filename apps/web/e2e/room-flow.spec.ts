@@ -374,6 +374,8 @@ test.describe("Room flow", () => {
     await page.getByRole("tab", { name: "Lyrics" }).click();
     const lyricsPanel = page.getByRole("tabpanel", { name: "Lyrics" });
     await expect(lyricsPanel.getByText("Generating synced lyrics…")).toBeVisible();
+    await expect(lyricsPanel.getByText("Transcribed and aligned chunk 1 of 2")).toBeVisible();
+    await expect(lyricsPanel.getByText("63%")).toBeVisible();
 
     await releaseWorkerHold(lyricsHoldName);
     await expect(lyricsPanel.getByText("Welcome")).toBeVisible();

@@ -221,6 +221,7 @@ const workers = [
     idlePollIntervalMs,
     activities: [
       defineHandler(mediaActivities.transcribe, async (context: ActivityContext) => {
+        await context.reportProgress(0.625, "Transcribed and aligned chunk 1 of 2");
         if (transcribeHold) await waitForRelease(transcribeHold, context.signal);
         const delayMs = Number(process.env.E2E_TRANSCRIBE_DELAY_MS ?? 0);
         await delay(delayMs, context.signal);

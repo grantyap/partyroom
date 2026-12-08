@@ -1099,4 +1099,123 @@ describe("media jobs", () => {
     expect(afterPromotion[0].steps).toEqual([]);
     expect(progressSpy).toHaveBeenCalledTimes(1);
   });
+
+  test("loads active enrichment steps only for the currently playing track when queuedOnly is true", async () => {
+    const t = mediaTest();
+    const { roomId, playbackId } = await seedPlaybackRoom(t);
+    const coreWorkflowId = "workflow-core" as WorkflowId;
+    const enrichmentWorkflowId = "workflow-enrichment" as WorkflowId;
+    const created = await t.mutation(internal.media.jobs.createOrJoin, {
+      roomId,
+      requestedBy: "owner",
+      requestKey: "enrichment-progress",
+      encryptedSource: "ciphertext",
+      sourceIv: "iv",
+    });
+    await t.mutation(internal.media.jobs.attachWorkflow, {
+      jobId: created.jobId,
+      workflowId: coreWorkflowId,
+    });
+    const claim = await t.mutation(internal.media.jobs.claimAsset, {
+      workflowId: coreWorkflowId,
+      jobId: created.jobId,
+      extractor: "youtube",
+      sourceId: "enrichment-progress",
+      title: "Enriching Song",
+    });
+    const { artifactId: finalVideo } = await completedArtifacts(t, coreWorkflowId, ["artifactId"]);
+    const enrichmentId = await t.run(async (ctx) => {
+      await ctx.db.patch("mediaJobs", created.jobId, { state: "ready" });
+      await ctx.db.patch("mediaAssets", claim.assetId, {
+        state: "ready",
+        finalArtifactId: finalVideo,
+      });
+      await ctx.db.patch("roomMedia", created.roomMediaId, { asset: claim.assetId });
+      const now = Date.now();
+      const id = await ctx.db.insert("mediaEnrichments", {
+        asset: claim.assetId,
+        workflowId: enrichmentWorkflowId,
+        state: "processing",
+        createdAt: now,
+        updatedAt: now,
+      });
+      await ctx.db.patch("roomPlayback", playbackId, {
+        state: {
+          kind: "occupiedPaused",
+          occupancyGeneration: 1,
+          current: {
+            kind: "ready",
+            key: "current-1",
+            roomMedia: created.roomMediaId,
+            addedBy: "owner",
+            createdAt: now,
+            asset: claim.assetId,
+            title: "Enriching Song",
+            durationSeconds: 180,
+            finalArtifactId: finalVideo!,
+          },
+          anchorPositionMs: 0,
+          anchorUpdatedAt: now,
+          reason: "user",
+          queue: [],
+        },
+      });
+      return id;
+    });
+
+    vi.spyOn(authComponent, "getAuthUser").mockResolvedValue({
+      _id: "owner",
+      name: "Owner",
+      email: "owner@example.com",
+      emailVerified: true,
+      isAnonymous: false,
+    } as never);
+    const progressSpy = vi.spyOn(managedWorkflow, "getProgress").mockResolvedValue([
+      {
+        key: "transcribe",
+        kind: "activity",
+        label: "Transcribe lyrics",
+        position: 5,
+        state: "running",
+        progress: 0.625,
+        message: "Transcribed and aligned chunk 1 of 2",
+        startedAt: 1_000,
+      },
+    ] as never);
+
+    const whileEnriching = await t.query(api.media.jobs.listRoomMedia, {
+      roomId,
+      queuedOnly: true,
+    });
+    expect(whileEnriching).toHaveLength(1);
+    expect(whileEnriching[0].enrichmentState).toBe("processing");
+    expect(whileEnriching[0].steps).toEqual([
+      {
+        kind: "transcribe",
+        label: "Transcribe lyrics",
+        state: "running",
+        progress: 0.625,
+        message: "Transcribed and aligned chunk 1 of 2",
+        startedAt: 1_000,
+      },
+    ]);
+    expect(progressSpy).toHaveBeenCalledTimes(1);
+    expect(progressSpy).toHaveBeenCalledWith(expect.anything(), enrichmentWorkflowId);
+
+    await t.run(async (ctx) => {
+      await ctx.db.patch("mediaEnrichments", enrichmentId, {
+        state: "ready",
+        updatedAt: Date.now(),
+      });
+    });
+
+    const afterEnrichment = await t.query(api.media.jobs.listRoomMedia, {
+      roomId,
+      queuedOnly: true,
+    });
+    expect(afterEnrichment).toHaveLength(1);
+    expect(afterEnrichment[0].enrichmentState).toBe("ready");
+    expect(afterEnrichment[0].steps).toEqual([]);
+    expect(progressSpy).toHaveBeenCalledTimes(1);
+  });
 });
