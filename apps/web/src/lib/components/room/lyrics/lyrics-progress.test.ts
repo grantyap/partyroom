@@ -29,6 +29,22 @@ describe("getLyricsGenerationProgress", () => {
     });
   });
 
+  test("omits numeric progress while transcription is queued", () => {
+    expect(
+      getLyricsGenerationProgress(
+        "processing",
+        [makeStep({ state: "queued", progress: 0 })],
+        10_000,
+      ),
+    ).toEqual({
+      heading: "Generating synced lyrics…",
+      detail: "Waiting for a lyrics worker…",
+      progress: null,
+      elapsed: null,
+      statusLabel: "Queued",
+    });
+  });
+
   test("formats live progress, message, and elapsed time for running transcription", () => {
     expect(
       getLyricsGenerationProgress(
@@ -83,6 +99,23 @@ describe("getLyricsGenerationProgress", () => {
 });
 
 describe("getLyricsAlignmentProgress", () => {
+  test("returns queued status without a percentage before alignment starts", () => {
+    expect(
+      getLyricsAlignmentProgress("processing", [
+        makeStep({
+          kind: "alignLyrics",
+          label: "Align LRCLIB lyrics",
+          state: "queued",
+          progress: 0,
+        }),
+      ]),
+    ).toEqual({
+      state: "queued",
+      label: "Word sync queued…",
+      detail: "Waiting for word-level alignment…",
+    });
+  });
+
   test("returns active alignment progress while enrichment is processing", () => {
     expect(
       getLyricsAlignmentProgress("processing", [

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+
+from .aligner import resolve_pytorch_device
+
 
 def verify_amd_rocm() -> str:
     import torch
@@ -17,18 +21,19 @@ def verify_amd_rocm() -> str:
         )
 
     device_name = torch.cuda.get_device_name(0)
-    dtypes = [torch.float32]
-    inference_dtype = (
-        torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    resolved_device, inference_dtype = resolve_pytorch_device(
+        os.getenv("LYRICS_DEVICE", "cuda:0")
     )
-    dtypes.append(inference_dtype)
+    dtypes = [torch.float32]
+    if inference_dtype != torch.float32:
+        dtypes.append(inference_dtype)
 
     # On APUs such as Radeon 680M (gfx1035), torch.cuda.is_available() can return True
     # even when kernel launch fails without HSA_OVERRIDE_GFX_VERSION=10.3.0.
     try:
         for dtype in dtypes:
-            left = torch.ones((16, 16), device="cuda:0", dtype=dtype)
-            right = torch.ones((16, 16), device="cuda:0", dtype=dtype)
+            left = torch.ones((16, 16), device=resolved_device, dtype=dtype)
+            right = torch.ones((16, 16), device=resolved_device, dtype=dtype)
             product = left @ right
             torch.cuda.synchronize()
             if not bool(torch.isfinite(product).all().item()):
