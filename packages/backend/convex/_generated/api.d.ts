@@ -44,8 +44,10 @@ import type * as migration_workflowStateRedesign from "../migration/workflowStat
 import type * as migration_workflowStateRedesignModel from "../migration/workflowStateRedesignModel.js";
 import type * as migrations from "../migrations.js";
 import type * as playback from "../playback.js";
+import type * as playbackState from "../playbackState.js";
 import type * as presence from "../presence.js";
 import type * as presenceComponent from "../presenceComponent.js";
+import type * as roomErrors from "../roomErrors.js";
 import type * as rooms from "../rooms.js";
 import type * as userData from "../userData.js";
 
@@ -92,8 +94,10 @@ declare const fullApi: ApiFromModules<{
   "migration/workflowStateRedesignModel": typeof migration_workflowStateRedesignModel;
   migrations: typeof migrations;
   playback: typeof playback;
+  playbackState: typeof playbackState;
   presence: typeof presence;
   presenceComponent: typeof presenceComponent;
+  roomErrors: typeof roomErrors;
   rooms: typeof rooms;
   userData: typeof userData;
 }>;
