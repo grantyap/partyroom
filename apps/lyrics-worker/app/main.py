@@ -82,7 +82,7 @@ async def _report_transcription_event(
 ) -> None:
     stage = progress.get("stage")
     if stage == "preprocessing":
-        await context.report_progress(0.25, "Preparing vocal audio")
+        await context.report_progress(0.45, "Preparing vocal audio")
         return
     if stage == "loadingModel":
         await context.report_progress(0.375, f"Loading {ASR_MODEL}")
@@ -281,6 +281,7 @@ async def align_lyrics_activity(
             )
             + "\n",
         )
+        await context.report_progress(0.25, "Preparing alignment")
         language = await run_alignment(
             context,
             input_path,
