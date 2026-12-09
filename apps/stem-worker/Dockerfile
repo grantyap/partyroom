@@ -14,6 +14,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM beveradb/audio-separator:latest
 
 USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /workspace/apps/stem-worker
 COPY --from=dependencies /workspace/apps/stem-worker/.venv ./.venv
 COPY apps/stem-worker/app ./app

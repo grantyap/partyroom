@@ -148,6 +148,7 @@ export default defineSchema({
     name: v.string(),
     leaseDurationMs: v.number(),
     maxConcurrentActivities: v.optional(v.number()),
+    wakeHandle: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_name", ["name"]),

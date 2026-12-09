@@ -430,6 +430,115 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failure["errorType"], "UnsupportedInput")
         self.assertTrue(failure["nonRetryable"])
 
+    async def test_single_poller_when_idle_and_wakes_immediately(self) -> None:
+        claim_count = 0
+        queued = False
+        completed = asyncio.Event()
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            nonlocal claim_count, queued
+            if request.url.path.endswith("/claim"):
+                claim_count += 1
+                if not queued:
+                    return httpx.Response(200, json=None)
+                queued = False
+                return httpx.Response(200, json=claimed())
+            if request.url.path.endswith("/complete"):
+                completed.set()
+                return httpx.Response(200, json={"accepted": True, "duplicate": False})
+            raise AssertionError(f"Unexpected path {request.url.path}")
+
+        worker = Worker(
+            api_url="http://activities.test/workers",
+            token="token",
+            worker_id="worker",
+            task_queue="test",
+            max_concurrent_activities=4,
+            idle_poll_interval=60.0,
+            transport=httpx.MockTransport(handle),
+        )
+        definition = ActivityDefinition(
+            name="test.echo",
+            version=1,
+            task_queue="test",
+            input_model=EchoInput,
+            output_model=EchoOutput,
+        )
+
+        @worker.activity(definition)
+        async def echo(_context: object, request: EchoInput) -> EchoOutput:
+            return EchoOutput(echoed=request.value)
+
+        await worker.start()
+        await asyncio.sleep(0.06)
+        self.assertEqual(claim_count, 1)
+
+        queued = True
+        worker.wake()
+        await asyncio.wait_for(completed.wait(), timeout=1.0)
+        await worker.stop()
+
+    async def test_dispatches_concurrent_activities_on_distinct_slots(self) -> None:
+        import json
+
+        pending = [
+            {**claimed(), "activityId": "activity-1", "attemptToken": "token-1"},
+            {**claimed(), "activityId": "activity-2", "attemptToken": "token-2"},
+        ]
+        worker_ids: set[str] = set()
+        active = 0
+        max_active = 0
+        completed_count = 0
+        all_completed = asyncio.Event()
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            nonlocal completed_count
+            if request.url.path.endswith("/claim"):
+                if not pending:
+                    return httpx.Response(200, json=None)
+                body = json.loads(request.content)
+                worker_ids.add(body["workerId"])
+                return httpx.Response(200, json=pending.pop(0))
+            if request.url.path.endswith("/complete"):
+                completed_count += 1
+                if completed_count == 2:
+                    all_completed.set()
+                return httpx.Response(200, json={"accepted": True, "duplicate": False})
+            raise AssertionError(f"Unexpected path {request.url.path}")
+
+        worker = Worker(
+            api_url="http://activities.test/workers",
+            token="token",
+            worker_id="worker",
+            task_queue="test",
+            max_concurrent_activities=2,
+            idle_poll_interval=60.0,
+            transport=httpx.MockTransport(handle),
+        )
+        definition = ActivityDefinition(
+            name="test.echo",
+            version=1,
+            task_queue="test",
+            input_model=EchoInput,
+            output_model=EchoOutput,
+        )
+
+        @worker.activity(definition)
+        async def echo(_context: object, request: EchoInput) -> EchoOutput:
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            await asyncio.sleep(0.08)
+            active -= 1
+            return EchoOutput(echoed=request.value)
+
+        await worker.start()
+        await asyncio.wait_for(all_completed.wait(), timeout=2.0)
+        await worker.stop()
+
+        self.assertEqual(max_active, 2)
+        self.assertEqual(len(worker_ids), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -362,4 +362,100 @@ describe("ActivityWorker", () => {
     });
     expect(completed).toMatchObject({ value: { file: "artifact-1" } });
   });
+
+  test("uses a single claim poller when idle even with high concurrency, and wakes immediately", async () => {
+    let claimCount = 0;
+    let queued = false;
+    let resolveCompleted!: () => void;
+    const completion = new Promise<void>((resolve) => (resolveCompleted = resolve));
+    const fetch = async (input: string | URL | Request) => {
+      const path = new URL(input instanceof Request ? input.url : input).pathname;
+      if (path === "/workers/claim") {
+        claimCount += 1;
+        if (!queued) return Response.json(null);
+        queued = false;
+        return Response.json(claimBody());
+      }
+      if (path === "/workers/complete") {
+        resolveCompleted();
+        return Response.json({ accepted: true, duplicate: false });
+      }
+      throw new Error(`Unexpected path ${path}`);
+    };
+    const worker = new ActivityWorker({
+      apiUrl: "http://activities.test/workers/",
+      token: "token",
+      workerId: "media-worker",
+      taskQueue: "test",
+      maxConcurrentActivities: 4,
+      idlePollIntervalMs: 60_000,
+      activities: [defineHandler(activity, async (_ctx, input) => ({ echoed: input.value }))],
+      fetch: fetch as typeof globalThis.fetch,
+    });
+
+    worker.start();
+    await Bun.sleep(60);
+    expect(claimCount).toBe(1);
+
+    queued = true;
+    const wokeAt = performance.now();
+    worker.wake();
+    await completion;
+    await worker.stop();
+
+    expect(performance.now() - wokeAt).toBeLessThan(500);
+  });
+
+  test("dispatches concurrent activities onto distinct worker slot ids", async () => {
+    const workerIds = new Set<string>();
+    const pending = [
+      { ...claimBody(), activityId: "activity-1", attemptToken: "token-1" },
+      { ...claimBody(), activityId: "activity-2", attemptToken: "token-2" },
+    ];
+    let active = 0;
+    let maxActive = 0;
+    let completedCount = 0;
+    let resolveAll!: () => void;
+    const allCompleted = new Promise<void>((resolve) => (resolveAll = resolve));
+    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(input instanceof Request ? input.url : input).pathname;
+      if (path === "/workers/claim") {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        const next = pending.shift() ?? null;
+        if (next) workerIds.add(body.workerId);
+        return Response.json(next);
+      }
+      if (path === "/workers/complete") {
+        completedCount += 1;
+        if (completedCount === 2) resolveAll();
+        return Response.json({ accepted: true, duplicate: false });
+      }
+      throw new Error(`Unexpected path ${path}`);
+    };
+    const worker = new ActivityWorker({
+      apiUrl: "http://activities.test/workers/",
+      token: "token",
+      workerId: "media-worker",
+      taskQueue: "test",
+      maxConcurrentActivities: 2,
+      idlePollIntervalMs: 60_000,
+      activities: [
+        defineHandler(activity, async (_ctx, input) => {
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          await Bun.sleep(80);
+          active -= 1;
+          return { echoed: input.value };
+        }),
+      ],
+      fetch: fetch as typeof globalThis.fetch,
+    });
+
+    worker.start();
+    await allCompleted;
+    await worker.stop();
+
+    expect(maxActive).toBe(2);
+    expect(workerIds.size).toBe(2);
+  });
 });

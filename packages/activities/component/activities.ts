@@ -97,6 +97,7 @@ async function ensureQueue(
     name: string;
     leaseDurationMs: number;
     maxConcurrentActivities?: number;
+    wakeHandle?: string;
   },
 ) {
   const now = Date.now();
@@ -105,16 +106,27 @@ async function ensureQueue(
     .withIndex("by_name", (q) => q.eq("name", args.name))
     .unique();
   if (!existing) {
-    await ctx.db.insert("queues", { ...args, createdAt: now, updatedAt: now });
+    await ctx.db.insert("queues", {
+      name: args.name,
+      leaseDurationMs: args.leaseDurationMs,
+      maxConcurrentActivities: args.maxConcurrentActivities,
+      ...(args.wakeHandle ? { wakeHandle: args.wakeHandle } : {}),
+      createdAt: now,
+      updatedAt: now,
+    });
     return;
   }
+  const wakeHandleChanged =
+    args.wakeHandle !== undefined && existing.wakeHandle !== args.wakeHandle;
   if (
     existing.leaseDurationMs !== args.leaseDurationMs ||
-    existing.maxConcurrentActivities !== args.maxConcurrentActivities
+    existing.maxConcurrentActivities !== args.maxConcurrentActivities ||
+    wakeHandleChanged
   ) {
     await ctx.db.patch(existing._id, {
       leaseDurationMs: args.leaseDurationMs,
       maxConcurrentActivities: args.maxConcurrentActivities,
+      ...(wakeHandleChanged ? { wakeHandle: args.wakeHandle } : {}),
       updatedAt: now,
     });
   }
@@ -129,7 +141,7 @@ export const schedule = mutation({
     const scope = args.artifactScopeId ? await ctx.db.get(args.artifactScopeId) : null;
     if (!scope || scope.state !== "open" || scope.expiresAt <= Date.now())
       throw new Error("Artifact scope is not open");
-    await ensureQueue(ctx, { name: args.taskQueue, ...args.queue });
+    await ensureQueue(ctx, { name: args.taskQueue, ...args.queue, wakeHandle: args.wakeHandle });
     const now = Date.now();
     const scheduleDeadline = now + args.scheduleToCloseTimeoutMs;
     const activityId = await ctx.db.insert("activities", {
@@ -583,9 +595,10 @@ async function retryOrFinish(
     });
     return false;
   }
+  const nextAttemptAt = now + delay;
   await ctx.db.patch(activity._id, {
     state: "scheduled",
-    nextAttemptAt: now + delay,
+    nextAttemptAt,
     workerId: undefined,
     leaseToken: undefined,
     leaseExpiresAt: undefined,
@@ -597,6 +610,17 @@ async function retryOrFinish(
     lastErrorMessage: error.errorMessage.slice(0, 2_000),
     updatedAt: now,
   });
+  const queue = await ctx.db
+    .query("queues")
+    .withIndex("by_name", (q) => q.eq("name", activity.taskQueue))
+    .unique();
+  if (queue?.wakeHandle) {
+    await ctx.scheduler.runAt(
+      nextAttemptAt,
+      queue.wakeHandle as FunctionHandle<"action", { taskQueue: string }, null>,
+      { taskQueue: activity.taskQueue },
+    );
+  }
   return true;
 }
 

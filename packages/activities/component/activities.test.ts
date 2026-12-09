@@ -284,4 +284,60 @@ describe("attempt capabilities and publication", () => {
       t.run((ctx) => ctx.db.patch(activityId, { state: "completed", completedAt: Date.now() })),
     ).rejects.toThrow();
   });
+
+  test("persists queue wakeHandle and schedules a wake when retrying an activity", async () => {
+    const t = convexTest(schema, modules);
+    const scopeId = await t.mutation(api.artifacts.createScope, {});
+    await t.mutation(api.artifacts.attachWorkflow, { scopeId, workflowId: "workflow" });
+    const wakeHandle = "function://wake-action";
+    await t.mutation(api.activities.schedule, {
+      activityType: "test",
+      activityVersion: 1,
+      taskQueue: "test",
+      queue: { leaseDurationMs: 1000, maxConcurrentActivities: 1 },
+      input: {},
+      inputSchema: wire.object({}),
+      outputSchema: wire.object({ value: wire.string }),
+      artifactScopeId: scopeId,
+      retryPolicy: {
+        maximumAttempts: 3,
+        initialIntervalMs: 1500,
+        maximumIntervalMs: 1500,
+        backoffCoefficient: 1,
+        nonRetryableErrorTypes: [],
+      },
+      startToCloseTimeoutMs: 5000,
+      scheduleToCloseTimeoutMs: 30000,
+      wakeHandle,
+    });
+
+    const queue = await t.run((ctx) =>
+      ctx.db
+        .query("queues")
+        .withIndex("by_name", (q) => q.eq("name", "test"))
+        .unique(),
+    );
+    expect(queue?.wakeHandle).toBe(wakeHandle);
+
+    const lease = (await t.mutation(api.activities.claim, claimArgs))!;
+    const beforeFail = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    const failedAt = Date.now();
+    const failResult = await t.mutation(api.activities.fail, {
+      attemptToken: lease.attemptToken,
+      errorType: "Transient",
+      errorMessage: "retry me",
+    });
+    expect(failResult).toMatchObject({ accepted: true, retrying: true });
+
+    const afterFail = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    const added = afterFail.filter((job) => !beforeFail.some((prev) => prev._id === job._id));
+    expect(added).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scheduledTime: failedAt + 1500,
+          args: [{ taskQueue: "test" }],
+        }),
+      ]),
+    );
+  });
 });

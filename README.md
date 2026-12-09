@@ -191,10 +191,10 @@ Windows requires the WSL 2 backend; native Windows containers are not supported 
 
 - **`metadata-worker`**: uses the existing `ollama/ollama` image with Vulkan (`METADATA_DEVICE=vulkan`,
   `OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`) over `/dev/dri` and fails fast if the model loads on CPU.
-- **`stem-worker`**: builds `apps/stem-worker/Dockerfile.amd` with PyTorch ROCm 6.4 over `/dev/kfd`
-  and `/dev/dri` and executes `.onnx` MDX models on GPU via `onnx2torch` (`STEM_ONNX_RUNTIME=pytorch`,
-  `STEM_USE_AUTOCAST=true`).
-- **`lyrics-worker`**: builds `apps/lyrics-worker/Dockerfile` with `PYTORCH_ACCELERATOR=rocm64`
+- **`stem-worker`**: builds the `stem-worker` target of `docker/ml-worker.amd.Dockerfile` (sharing
+  the PyTorch ROCm 6.4 base layer with `lyrics-worker`) over `/dev/kfd` and `/dev/dri` and executes
+  `.onnx` MDX models on GPU via `onnx2torch` (`STEM_ONNX_RUNTIME=pytorch`, `STEM_USE_AUTOCAST=true`).
+- **`lyrics-worker`**: builds the `lyrics-worker` target of `docker/ml-worker.amd.Dockerfile`
   over `/dev/kfd` and `/dev/dri` (`LYRICS_DEVICE=cuda:0`). Set `LYRICS_DEVICE=cpu` and
   `LYRICS_HIP_VISIBLE_DEVICES=-1` to fall back to CPU explicitly.
 - **`media-worker` and `annotations-worker`**: remain explicitly CPU-only (video is stream-copied

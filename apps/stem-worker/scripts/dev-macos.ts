@@ -70,7 +70,7 @@ const environment = {
     process.env.ACTIVITY_ARTIFACT_ORIGIN ?? `http://127.0.0.1:${convexPort}`,
   ACTIVITY_WORKER_API_URL:
     process.env.ACTIVITY_WORKER_API_URL ?? `http://127.0.0.1:${siteProxyPort}/activities/workers/`,
-  ACTIVITY_IDLE_POLL_MS: process.env.ACTIVITY_IDLE_POLL_MS ?? "5000",
+  ACTIVITY_IDLE_POLL_MS: process.env.ACTIVITY_IDLE_POLL_MS ?? "60000",
   ACTIVITY_WORKER_ID: process.env.ACTIVITY_WORKER_ID ?? "stem-worker-macos",
   HOST: process.env.STEM_WORKER_HOST ?? "127.0.0.1",
   MODEL_DIR: process.env.MODEL_DIR ?? join(cacheDirectory, "models"),
