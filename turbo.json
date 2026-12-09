@@ -1,6 +1,13 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
+  "globalDependencies": [
+    ".dockerignore",
+    ".github/workflows/ci.yml",
+    "docker-compose*.yaml",
+    "scripts/**",
+    "tsconfig.json"
+  ],
   "globalPassThroughEnv": [
     "DEV_HTTPS_HOST",
     "DEV_WEBHOOK_TUNNEL",
@@ -19,6 +26,16 @@
     },
     "check-types": {
       "dependsOn": ["^check-types"]
+    },
+    "check": {
+      "dependsOn": ["^check-types"]
+    },
+    "test": {
+      "dependsOn": ["^check-types"],
+      "inputs": ["$TURBO_DEFAULT$", "!e2e/**"]
+    },
+    "//#test:scripts": {
+      "cache": false
     },
     "format": {
       "dependsOn": ["^format"]

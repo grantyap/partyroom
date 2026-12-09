@@ -23,7 +23,8 @@
     "dev:setup": "bun ../../scripts/dev-setup.ts",
     "format": "oxfmt --config ../../.oxfmtrc.json .",
     "check-types": "tsc --noEmit -p convex/tsconfig.json",
-    "test": "vitest",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:once": "vitest run"
   },
   "dependencies": {

@@ -32,23 +32,22 @@ RUN apt-get update \
     && install -m 0755 /tmp/deno/deno /out/deno \
     && install -m 0755 /tmp/yt-dlp /out/yt-dlp
 
+FROM oven/bun:1.4.4-debian AS prune
+
+WORKDIR /workspace
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun add -g turbo@2.9.14
+COPY . .
+RUN turbo prune @partyroom/media-worker --docker
+
 FROM oven/bun:1.4.4-debian AS application
 
 WORKDIR /workspace
-COPY package.json bun.lock ./
-COPY apps/media-worker/package.json ./apps/media-worker/
-COPY packages/activity-worker/package.json ./packages/activity-worker/
-COPY packages/activities/package.json ./packages/activities/
-COPY packages/media-activities/package.json ./packages/media-activities/
-COPY packages/config/package.json ./packages/config/
-COPY packages/env/package.json ./packages/env/
-COPY apps/media-worker/src/network.ts apps/media-worker/src/process.ts apps/media-worker/src/server.ts ./apps/media-worker/src/
-COPY packages/activity-worker/src/index.ts packages/activity-worker/src/protocol.ts packages/activity-worker/src/runtime.ts ./packages/activity-worker/src/
-COPY packages/activities/protocol.ts ./packages/activities/
-COPY packages/activities/src/artifactLifecycle.ts packages/activities/src/client.ts packages/activities/src/managedWorkflow.ts packages/activities/src/wire.ts ./packages/activities/src/
-COPY packages/media-activities/src/registry.ts ./packages/media-activities/src/
-RUN bun install --frozen-lockfile --production --filter @partyroom/media-worker \
-    && bun build apps/media-worker/src/server.ts \
+COPY --from=prune /workspace/out/json/ ./
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --production --filter @partyroom/media-worker
+COPY --from=prune /workspace/out/full/ ./
+RUN bun build apps/media-worker/src/server.ts \
       --target=bun \
       --outfile=/out/server.js \
       --minify
