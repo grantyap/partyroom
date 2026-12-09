@@ -9,6 +9,9 @@
     "dev:mac:host:build": "bun --env-file=../../.env scripts/dev-macos.ts",
     "lock": "uv lock",
     "sync": "uv sync --locked --extra cpu",
-    "test": "docker build -t partyroom-lyrics-worker -f Dockerfile ../.. && docker run --rm -v \"$PWD:/src:ro\" -e PYTHONPATH=/src partyroom-lyrics-worker python3 -m unittest discover -s /src/tests"
+    "test:docker": "docker build -t partyroom-lyrics-worker -f Dockerfile ../.. && docker run --rm -v \"$PWD:/src:ro\" -e PYTHONPATH=/src partyroom-lyrics-worker python3 -m unittest discover -s /src/tests"
+  },
+  "dependencies": {
+    "@partyroom/activity-worker-python": "workspace:*"
   }
 }

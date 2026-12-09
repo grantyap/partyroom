@@ -366,32 +366,38 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
     };
   };
 
+  const [cpu, nvidia, nvidiaDev, amdProd, amdDev] = await Promise.all([
+    renderCompose(["docker-compose.yaml"]),
+    renderCompose(["docker-compose.yaml", "docker-compose.nvidia.yaml"]),
+    renderCompose([
+      "docker-compose.yaml",
+      "docker-compose.dev.yaml",
+      "docker-compose.nvidia.yaml",
+    ]),
+    renderCompose(["docker-compose.yaml", "docker-compose.amd.yaml"], {
+      ML_WORKER_CGROUP_PARENT: "partyroom-ml.slice",
+    }),
+    renderCompose([
+      "docker-compose.yaml",
+      "docker-compose.dev.yaml",
+      "docker-compose.amd.yaml",
+    ]),
+  ]);
+
   // Base CPU stack stays untouched
-  const cpu = await renderCompose(["docker-compose.yaml"]);
   expect(cpu.services["metadata-worker"]!.environment.METADATA_DEVICE).toBe("cpu");
   expect(cpu.services["stem-worker"]!.build.dockerfile).toBe("apps/stem-worker/Dockerfile");
   expect(cpu.services["lyrics-worker"]!.build.args).toBeUndefined();
   expect(cpu.services["stem-worker"]!.devices).toBeUndefined();
 
   // NVIDIA stack stays untouched (production and dev overlays)
-  const nvidia = await renderCompose(["docker-compose.yaml", "docker-compose.nvidia.yaml"]);
   expect(nvidia.services["metadata-worker"]!.environment.METADATA_DEVICE).toBe("cuda");
   expect(nvidia.services["stem-worker"]!.build.dockerfile).toBe("apps/stem-worker/Dockerfile.nvidia");
   expect(nvidia.services["lyrics-worker"]!.build.args.PYTORCH_ACCELERATOR).toBe("cu128");
-
-  const nvidiaDev = await renderCompose([
-    "docker-compose.yaml",
-    "docker-compose.dev.yaml",
-    "docker-compose.nvidia.yaml",
-  ]);
   expect(nvidiaDev.services.backend!.labels["partyroom.dev.mode"]).toBe("nvidia");
   expect(nvidiaDev.services["metadata-worker"]!.ports).toBeDefined();
 
   // AMD production stack preserves limits, lock, cgroup_parent, and device mappings
-  const amdProd = await renderCompose(
-    ["docker-compose.yaml", "docker-compose.amd.yaml"],
-    { ML_WORKER_CGROUP_PARENT: "partyroom-ml.slice" },
-  );
   expect(amdProd.services["metadata-worker"]!.environment.METADATA_DEVICE).toBe("vulkan");
   expect(amdProd.services["metadata-worker"]!.environment.OLLAMA_IGPU_ENABLE).toBe("1");
   expect(amdProd.services["metadata-worker"]!.cgroup_parent).toBe("partyroom-ml.slice");
@@ -411,11 +417,6 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
   expect(amdProd.services["annotations-worker"]!.devices).toBeUndefined();
 
   // AMD dev stack resolves cleanly alongside docker-compose.dev.yaml
-  const amdDev = await renderCompose([
-    "docker-compose.yaml",
-    "docker-compose.dev.yaml",
-    "docker-compose.amd.yaml",
-  ]);
   expect(amdDev.services.backend!.labels["partyroom.dev.mode"]).toBe("amd");
   expect(amdDev.services["metadata-worker"]!.ports).toBeDefined();
 }, 15_000);

@@ -57,6 +57,8 @@
     "dev:web": "turbo -F web dev",
     "dev:server": "turbo -F @partyroom/backend dev",
     "dev:setup": "bun scripts/dev-setup.ts",
+    "test": "turbo run test //#test:scripts",
+    "test:scripts": "bun test scripts",
     "test:e2e": "bun run --cwd apps/web test:e2e",
     "format": "turbo -F web format && turbo -F @partyroom/backend format"
   },

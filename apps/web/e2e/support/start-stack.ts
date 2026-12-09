@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeF
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mediaQueues } from "@partyroom/media-activities";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const webDir = resolve(here, "../..");
@@ -129,6 +130,25 @@ function runChecked(command: string, args: string[], options: { cwd: string; env
   }
 }
 
+function runCheckedAsync(
+  command: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv },
+): Promise<void> {
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    child.on("error", rejectRun);
+    child.on("exit", (code, signal) => {
+      if (code === 0) resolveRun();
+      else rejectRun(new Error(`${command} ${args.join(" ")} exited with code=${code} signal=${signal}`));
+    });
+  });
+}
+
 async function main() {
   const convexBinary = ensureConvexBinary();
   const stateDir = mkdtempSync(join(tmpdir(), "partyroom-e2e-"));
@@ -228,6 +248,25 @@ async function main() {
     const convexUrl = `http://127.0.0.1:${convexPort}`;
     const convexSiteUrl = `http://127.0.0.1:${sitePort}`;
     const webUrl = `http://127.0.0.1:${webPort}`;
+    const wakeUrls = Object.values(mediaQueues)
+      .map((queue) => `${queue}=http://127.0.0.1:${workerControlPort}/wake/${queue}`)
+      .join(",");
+
+    const webBuildEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      ORIGIN: webUrl,
+      PUBLIC_CONVEX_URL: convexUrl,
+      PUBLIC_CONVEX_SITE_URL: convexSiteUrl,
+      PUBLIC_FEEDBACK_FORM_URL: "https://example.com/feedback",
+    };
+
+    const useDevServer = process.env.E2E_USE_DEV_SERVER === "1";
+    const buildWebPromise = useDevServer
+      ? Promise.resolve()
+      : runCheckedAsync("bun", ["run", "vite", "build"], {
+          cwd: webDir,
+          env: webBuildEnv,
+        });
 
     await waitForHttp(`${convexUrl}/version`, 20_000);
 
@@ -248,6 +287,7 @@ async function main() {
         `BETTER_AUTH_SECRET=${betterAuthSecret}`,
         `WORKER_CONVEX_CLOUD_ORIGIN=${convexUrl}`,
         `ACTIVITY_WORKER_TOKEN=${workerToken}`,
+        `ACTIVITY_WORKER_WAKE_URLS=${wakeUrls}`,
         `WORKER_SIGNING_SECRET=${workerSigningSecret}`,
         `LRCLIB_ORIGIN=http://127.0.0.1:${workerControlPort}`,
       ].join("\n") + "\n",
@@ -280,21 +320,35 @@ async function main() {
       }),
       "fake-worker",
     );
-    await waitForHttp(`http://127.0.0.1:${workerControlPort}/health`, 15_000);
+    await Promise.all([
+      waitForHttp(`http://127.0.0.1:${workerControlPort}/health`, 15_000),
+      buildWebPromise,
+    ]);
 
-    track(
-      spawn("bun", ["run", "vite", "dev", "--host", "127.0.0.1", "--port", String(webPort), "--strictPort"], {
-        cwd: webDir,
-        env: {
-          ...process.env,
-          PUBLIC_CONVEX_URL: convexUrl,
-          PUBLIC_CONVEX_SITE_URL: convexSiteUrl,
-          PUBLIC_FEEDBACK_FORM_URL: "https://example.com/feedback",
-        },
-        stdio: "inherit",
-      }),
-      "vite",
-    );
+    if (useDevServer) {
+      track(
+        spawn("bun", ["run", "vite", "dev", "--host", "127.0.0.1", "--port", String(webPort), "--strictPort"], {
+          cwd: webDir,
+          env: webBuildEnv,
+          stdio: "inherit",
+        }),
+        "vite",
+      );
+    } else {
+      track(
+        spawn("bun", ["build/index.js"], {
+          cwd: webDir,
+          env: {
+            ...webBuildEnv,
+            HOST: "127.0.0.1",
+            PORT: String(webPort),
+            NODE_ENV: "production",
+          },
+          stdio: "inherit",
+        }),
+        "web-server",
+      );
+    }
     await waitForHttp(webUrl, 60_000);
     console.log(`E2E stack ready: web=${webUrl} convex=${convexUrl} worker=http://127.0.0.1:${workerControlPort}`);
   } catch (error) {

@@ -1,0 +1,7 @@
+{
+  "name": "@partyroom/activity-worker-python",
+  "private": true,
+  "scripts": {
+    "check-types": "python3 -m compileall -q partyroom_activity_worker"
+  }
+}
