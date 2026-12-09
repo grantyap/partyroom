@@ -11,6 +11,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM python:3.12-slim-trixie
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /workspace/apps/annotations-worker
 COPY --from=dependencies /workspace/apps/annotations-worker/.venv ./.venv
 COPY apps/annotations-worker/app ./app

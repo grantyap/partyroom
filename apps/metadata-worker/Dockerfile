@@ -16,7 +16,7 @@ COPY --from=prune /workspace/out/full/ ./
 RUN bun build apps/metadata-worker/src/server.ts apps/metadata-worker/src/inference.ts --target=bun --outdir=/out --minify
 
 FROM ollama/ollama:0.40.11
-RUN apt-get update && apt-get install -y --no-install-recommends util-linux && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends curl util-linux && rm -rf /var/lib/apt/lists/*
 COPY --from=application /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=application /out/ /workspace/
 ENV HOST=0.0.0.0 PORT=4500 OLLAMA_MODELS=/models

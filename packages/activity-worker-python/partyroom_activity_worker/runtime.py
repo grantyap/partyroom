@@ -4,6 +4,7 @@ import fcntl
 import hmac
 import inspect
 import os
+import random
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -332,6 +333,9 @@ class Worker:
         self.transport = transport
         self._handlers: dict[str, tuple[ActivityDefinition[Any, Any], Handler]] = {}
         self._tasks: list[asyncio.Task[None]] = []
+        self._in_flight: set[asyncio.Task[None]] = set()
+        self._free_slots: set[int] = set()
+        self._slot_available = asyncio.Event()
         self._client: httpx.AsyncClient | None = None
         self._stopping = asyncio.Event()
         self._wake = asyncio.Event()
@@ -370,23 +374,26 @@ class Worker:
         if not self._handlers:
             raise RuntimeError("At least one activity handler is required")
         self._stopping.clear()
+        self._free_slots = set(range(self.max_concurrent_activities))
+        self._slot_available.set()
         self._client = httpx.AsyncClient(
             timeout=self.request_timeout,
             transport=self.transport,
             headers={"Authorization": f"Bearer {self.token}"},
         )
         self._tasks = [
-            asyncio.create_task(self._poll(slot), name=f"activity-worker-{slot}")
-            for slot in range(self.max_concurrent_activities)
+            asyncio.create_task(self._poll(), name="activity-worker-poll"),
+            asyncio.create_task(self._monitor_event_loop(), name="activity-worker-lag"),
         ]
-        self._tasks.append(
-            asyncio.create_task(self._monitor_event_loop(), name="activity-worker-lag")
-        )
 
     async def stop(self) -> None:
         self._stopping.set()
         self._wake.set()
-        tasks, self._tasks = self._tasks, []
+        self._slot_available.set()
+        tasks = [*self._tasks, *self._in_flight]
+        self._tasks = []
+        self._in_flight.clear()
+        self._free_slots.clear()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -443,7 +450,7 @@ class Worker:
             and (time.monotonic() - self._last_activity_at) < self._active_window_seconds
         ):
             return self.active_poll_interval
-        return self.idle_poll_interval
+        return _jitter_interval(self.idle_poll_interval)
 
     async def _wait_for_poll(self, timeout: float) -> None:
         if self._wake.is_set():
@@ -456,9 +463,28 @@ class Worker:
         finally:
             self._wake.clear()
 
-    async def _poll(self, slot: int) -> None:
+    async def _run_slot(self, slot: int, claimed: ClaimedActivity) -> None:
+        try:
+            await self._execute(claimed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - keep worker alive on unexpected errors
+            print(f"Activity execution {claimed.activity_id} failed: {error}")
+        finally:
+            self._free_slots.add(slot)
+            self._last_activity_at = time.monotonic()
+            self._running -= 1
+            self._slot_available.set()
+
+    async def _poll(self) -> None:
         while not self._stopping.is_set():
             try:
+                if not self._free_slots:
+                    self._slot_available.clear()
+                    if not self._free_slots and not self._stopping.is_set():
+                        await self._slot_available.wait()
+                    continue
+                slot = min(self._free_slots)
                 self._last_poll_at = _now_ms()
                 body = await self._request(
                     "claim",
@@ -476,18 +502,22 @@ class Worker:
                     await self._wait_for_poll(self._current_poll_interval())
                     continue
                 claimed = ClaimedActivity.model_validate(body)
+                self._free_slots.discard(slot)
+                if not self._free_slots:
+                    self._slot_available.clear()
                 self._last_activity_at = time.monotonic()
                 self._running += 1
-                try:
-                    await self._execute(claimed)
-                finally:
-                    self._last_activity_at = time.monotonic()
-                    self._running -= 1
+                task = asyncio.create_task(
+                    self._run_slot(slot, claimed),
+                    name=f"activity-worker-slot-{slot}",
+                )
+                self._in_flight.add(task)
+                task.add_done_callback(self._in_flight.discard)
             except asyncio.CancelledError:
                 raise
             except Exception as error:  # noqa: BLE001 - polling must survive transient failures
                 print(f"Activity claim failed: {error}")
-                await self._wait_for_poll(self.idle_poll_interval)
+                await self._wait_for_poll(_jitter_interval(self.idle_poll_interval))
 
     async def _execute(self, claimed: ClaimedActivity) -> None:
         entry = self._handlers.get(_activity_key(claimed.activity_type, claimed.activity_version))
@@ -737,6 +767,10 @@ def _activity_key(name: str, version: int) -> str:
 
 def _now_ms() -> float:
     return time.time() * 1000
+
+
+def _jitter_interval(base_seconds: float) -> float:
+    return max(0.1, base_seconds * random.uniform(0.8, 1.2))
 
 
 def _without_none(values: dict[str, object]) -> dict[str, object]:

@@ -30,6 +30,10 @@ RUN bun run --cwd apps/web build
 
 FROM oven/bun:1.4.4-debian
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /workspace
 COPY --from=prune /workspace/out/json/ ./
 RUN --mount=type=cache,target=/root/.bun/install/cache \

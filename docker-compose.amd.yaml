@@ -25,7 +25,8 @@ services:
     volumes:
       - ml_runtime:/resource-lock
     build:
-      dockerfile: apps/stem-worker/Dockerfile.amd
+      dockerfile: docker/ml-worker.amd.Dockerfile
+      target: stem-worker
     command:
       - sh
       - -c
@@ -48,8 +49,8 @@ services:
     volumes:
       - ml_runtime:/resource-lock
     build:
-      args:
-        PYTORCH_ACCELERATOR: rocm64
+      dockerfile: docker/ml-worker.amd.Dockerfile
+      target: lyrics-worker
     command:
       - sh
       - -c

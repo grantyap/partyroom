@@ -405,9 +405,9 @@ jobs:
             names+=("$name")
           }
           run_check stem-nvidia-dockerfile docker buildx build --check -f apps/stem-worker/Dockerfile.nvidia .
-          run_check stem-amd-dockerfile docker buildx build --check -f apps/stem-worker/Dockerfile.amd .
+          run_check stem-amd-dockerfile docker buildx build --check -f docker/ml-worker.amd.Dockerfile --target stem-worker .
           run_check lyrics-cu128-dockerfile docker buildx build --check -f apps/lyrics-worker/Dockerfile --build-arg PYTORCH_ACCELERATOR=cu128 .
-          run_check lyrics-rocm64-dockerfile docker buildx build --check -f apps/lyrics-worker/Dockerfile --build-arg PYTORCH_ACCELERATOR=rocm64 .
+          run_check lyrics-rocm64-dockerfile docker buildx build --check -f docker/ml-worker.amd.Dockerfile --target lyrics-worker .
           run_check lyrics-cu128-uv bash -c 'cd apps/lyrics-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra cu128'
           run_check lyrics-rocm64-uv bash -c 'cd apps/lyrics-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra rocm64'
           run_check stem-nvidia-uv bash -c 'cd apps/stem-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra nvidia'

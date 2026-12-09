@@ -80,7 +80,7 @@ const environment = {
   ACTIVITY_WORKER_API_URL:
     process.env.ACTIVITY_WORKER_API_URL ??
     `http://127.0.0.1:${siteProxyPort}/activities/workers/`,
-  ACTIVITY_IDLE_POLL_MS: process.env.ACTIVITY_IDLE_POLL_MS ?? "5000",
+  ACTIVITY_IDLE_POLL_MS: process.env.ACTIVITY_IDLE_POLL_MS ?? "60000",
   ACTIVITY_WORKER_ID:
     process.env.LYRICS_ACTIVITY_WORKER_ID ?? "lyrics-worker-macos",
   HF_HOME: process.env.HF_HOME ?? join(cacheDirectory, "models"),

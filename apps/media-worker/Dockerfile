@@ -59,7 +59,7 @@ COPY --from=media-tools /out/deno /usr/local/bin/deno
 COPY --from=media-tools /out/yt-dlp /usr/local/bin/yt-dlp
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends curl ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace

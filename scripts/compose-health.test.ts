@@ -273,8 +273,9 @@ test("AMD Compose overlay wires verified GPU paths, resource controls, and expli
   );
   expect(amd.services["metadata-worker"].cgroup_parent).toBe("${ML_WORKER_CGROUP_PARENT:-}");
 
-  // stem-worker: PyTorch ROCm 6.4 over /dev/kfd + /dev/dri using PyTorch ONNX inference
-  expect(amd.services["stem-worker"].build.dockerfile).toBe("apps/stem-worker/Dockerfile.amd");
+  // stem-worker: shared PyTorch ROCm 6.4 base over /dev/kfd + /dev/dri using PyTorch ONNX inference
+  expect(amd.services["stem-worker"].build.dockerfile).toBe("docker/ml-worker.amd.Dockerfile");
+  expect(amd.services["stem-worker"].build.target).toBe("stem-worker");
   expect(amd.services["stem-worker"].devices).toEqual(["/dev/kfd:/dev/kfd", "/dev/dri:/dev/dri"]);
   expect(amd.services["stem-worker"].command.join(" ")).toContain("python3 -m app.amd_check");
   expect(amd.services["stem-worker"].environment.STEM_ONNX_RUNTIME).toBe("pytorch");
@@ -290,8 +291,9 @@ test("AMD Compose overlay wires verified GPU paths, resource controls, and expli
   expect(amd.services["stem-worker"].volumes).toContain("ml_runtime:/resource-lock");
   expect(amd.services["stem-worker"].cgroup_parent).toBe("${ML_WORKER_CGROUP_PARENT:-}");
 
-  // lyrics-worker: PyTorch ROCm 6.4 over /dev/kfd + /dev/dri with explicit CPU fallback hook
-  expect(amd.services["lyrics-worker"].build.args.PYTORCH_ACCELERATOR).toBe("rocm64");
+  // lyrics-worker: shared PyTorch ROCm 6.4 base over /dev/kfd + /dev/dri with explicit CPU fallback hook
+  expect(amd.services["lyrics-worker"].build.dockerfile).toBe("docker/ml-worker.amd.Dockerfile");
+  expect(amd.services["lyrics-worker"].build.target).toBe("lyrics-worker");
   expect(amd.services["lyrics-worker"].devices).toEqual(["/dev/kfd:/dev/kfd", "/dev/dri:/dev/dri"]);
   expect(amd.services["lyrics-worker"].command.join(" ")).toContain("python3 -m app.amd_check");
   expect(amd.services["lyrics-worker"].environment.LYRICS_DEVICE).toBe("${LYRICS_DEVICE:-cuda:0}");
@@ -402,13 +404,15 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
   expect(amdProd.services["metadata-worker"]!.environment.OLLAMA_IGPU_ENABLE).toBe("1");
   expect(amdProd.services["metadata-worker"]!.cgroup_parent).toBe("partyroom-ml.slice");
   expect(amdProd.services["metadata-worker"]!.mem_limit).toBe("2147483648");
-  expect(amdProd.services["stem-worker"]!.build.dockerfile).toBe("apps/stem-worker/Dockerfile.amd");
+  expect(amdProd.services["stem-worker"]!.build.dockerfile).toBe("docker/ml-worker.amd.Dockerfile");
+  expect(amdProd.services["stem-worker"]!.build.target).toBe("stem-worker");
   expect(amdProd.services["stem-worker"]!.environment.STEM_ONNX_RUNTIME).toBe("pytorch");
   expect(amdProd.services["stem-worker"]!.environment.HSA_OVERRIDE_GFX_VERSION).toBe("10.3.0");
   expect(amdProd.services["stem-worker"]!.environment.MIOPEN_FIND_MODE).toBe("FAST");
   expect(amdProd.services["stem-worker"]!.cgroup_parent).toBe("partyroom-ml.slice");
   expect(amdProd.services["stem-worker"]!.mem_limit).toBe("3221225472");
-  expect(amdProd.services["lyrics-worker"]!.build.args.PYTORCH_ACCELERATOR).toBe("rocm64");
+  expect(amdProd.services["lyrics-worker"]!.build.dockerfile).toBe("docker/ml-worker.amd.Dockerfile");
+  expect(amdProd.services["lyrics-worker"]!.build.target).toBe("lyrics-worker");
   expect(amdProd.services["lyrics-worker"]!.environment.LYRICS_DEVICE).toBe("cuda:0");
   expect(amdProd.services["lyrics-worker"]!.environment.HSA_OVERRIDE_GFX_VERSION).toBe("10.3.0");
   expect(amdProd.services["lyrics-worker"]!.cgroup_parent).toBe("partyroom-ml.slice");

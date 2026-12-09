@@ -206,6 +206,10 @@ export class ActivityWorker {
   private readonly instanceId = crypto.randomUUID();
   private stopController: AbortController | null = null;
   private wakeWaiters = new Set<() => void>();
+  private wakePending = false;
+  private slotWaiters = new Set<() => void>();
+  private freeSlots = new Set<number>();
+  private inFlight = new Set<Promise<void>>();
   private lastActivityAt = 0;
   private loops: Promise<void>[] = [];
   private running = 0;
@@ -240,10 +244,13 @@ export class ActivityWorker {
   start() {
     if (this.stopController) return;
     this.stopController = new AbortController();
-    this.loops = Array.from({ length: this.maxConcurrentActivities }, (_, slot) =>
-      this.poll(slot, this.stopController!.signal),
+    this.freeSlots = new Set(
+      Array.from({ length: this.maxConcurrentActivities }, (_, slot) => slot),
     );
-    this.loops.push(this.monitorEventLoop(this.stopController.signal));
+    this.loops = [
+      this.poll(this.stopController.signal),
+      this.monitorEventLoop(this.stopController.signal),
+    ];
   }
 
   async stop() {
@@ -251,13 +258,21 @@ export class ActivityWorker {
     if (!controller) return;
     controller.abort("Worker is stopping");
     this.wake();
-    await Promise.allSettled(this.loops);
+    this.notifySlotAvailable();
+    await Promise.allSettled([...this.loops, ...this.inFlight]);
     this.stopController = null;
     this.loops = [];
+    this.inFlight.clear();
+    this.freeSlots.clear();
   }
 
   wake() {
     this.lastActivityAt = Date.now();
+    if (this.wakeWaiters.size === 0) {
+      this.wakePending = true;
+      return;
+    }
+    this.wakePending = false;
     for (const notify of this.wakeWaiters) notify();
     this.wakeWaiters.clear();
   }
@@ -309,14 +324,46 @@ export class ActivityWorker {
     }
   }
 
+  private notifySlotAvailable() {
+    for (const notify of this.slotWaiters) notify();
+    this.slotWaiters.clear();
+  }
+
+  private waitForSlot(signal: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      if (this.freeSlots.size > 0) {
+        resolve();
+        return;
+      }
+      const onSlot = () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        this.slotWaiters.delete(onSlot);
+        reject(signal.reason);
+      };
+      this.slotWaiters.add(onSlot);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
   private currentPollIntervalMs() {
     if (this.lastActivityAt > 0 && Date.now() - this.lastActivityAt < this.activeWindowMs) {
       return this.activePollIntervalMs;
     }
-    return this.idlePollIntervalMs;
+    return jitterIntervalMs(this.idlePollIntervalMs);
   }
 
   private waitForNextPoll(milliseconds: number, signal: AbortSignal) {
+    if (this.wakePending) {
+      this.wakePending = false;
+      return Promise.resolve();
+    }
     return new Promise<void>((resolve, reject) => {
       if (signal.aborted) {
         reject(signal.reason);
@@ -342,9 +389,15 @@ export class ActivityWorker {
     });
   }
 
-  private async poll(slot: number, stopSignal: AbortSignal) {
+  private async poll(stopSignal: AbortSignal) {
     while (!stopSignal.aborted) {
       try {
+        if (this.freeSlots.size === 0) {
+          await this.waitForSlot(stopSignal);
+          continue;
+        }
+        const slot = this.freeSlots.values().next().value;
+        if (slot === undefined) continue;
         this.lastPollAt = Date.now();
         const activity = await this.request(
           "claim",
@@ -364,18 +417,29 @@ export class ActivityWorker {
           await this.waitForNextPoll(this.currentPollIntervalMs(), stopSignal);
           continue;
         }
+        this.freeSlots.delete(slot);
         this.lastActivityAt = Date.now();
         this.running += 1;
-        try {
-          await this.execute(activity, stopSignal);
-        } finally {
-          this.lastActivityAt = Date.now();
-          this.running -= 1;
-        }
+        const execution = this.execute(activity, stopSignal)
+          .catch((error) => {
+            if (!stopSignal.aborted) {
+              console.error(`Activity execution ${activity.activityId} failed`, error);
+            }
+          })
+          .finally(() => {
+            this.freeSlots.add(slot);
+            this.lastActivityAt = Date.now();
+            this.running -= 1;
+            this.inFlight.delete(execution);
+            this.notifySlotAvailable();
+          });
+        this.inFlight.add(execution);
       } catch (error) {
         if (stopSignal.aborted) return;
         console.error("Activity claim failed", error);
-        await this.waitForNextPoll(this.idlePollIntervalMs, stopSignal).catch(() => undefined);
+        await this.waitForNextPoll(jitterIntervalMs(this.idlePollIntervalMs), stopSignal).catch(
+          () => undefined,
+        );
       }
     }
   }
@@ -602,6 +666,11 @@ export class ActivityWorker {
 
 function activityKey(name: string, version: number) {
   return `${name}:${version}`;
+}
+
+function jitterIntervalMs(baseMs: number) {
+  const factor = 0.8 + Math.random() * 0.4;
+  return Math.max(100, Math.round(baseMs * factor));
 }
 
 function delay(milliseconds: number, signal?: AbortSignal) {

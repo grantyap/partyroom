@@ -332,6 +332,31 @@ class WorkerDependencyParityTest(unittest.TestCase):
                         f"{profile.worker} ({profile.name}) is missing expected backend package {candidates!r}",
                     )
 
+    def test_shared_amd_rocm_dockerfile_matches_worker_lockfiles(self) -> None:
+        dockerfile = (REPO_ROOT / "docker/ml-worker.amd.Dockerfile").read_text(
+            encoding="utf-8"
+        )
+        for worker, extra in (
+            ("apps/stem-worker", "amd"),
+            ("apps/lyrics-worker", "rocm64"),
+        ):
+            pyproject = tomllib.loads(
+                (REPO_ROOT / worker / "pyproject.toml").read_text(encoding="utf-8")
+            )
+            deps = pyproject["project"]["optional-dependencies"][extra]
+            torch_ver = next(
+                re.search(r"torch==([0-9.]+)", dep).group(1)  # type: ignore[union-attr]
+                for dep in deps
+                if dep.startswith("torch==")
+            )
+            triton_ver = next(
+                re.search(r"pytorch-triton-rocm==([0-9.]+)", dep).group(1)  # type: ignore[union-attr]
+                for dep in deps
+                if dep.startswith("pytorch-triton-rocm==")
+            )
+            self.assertIn(f"torch=={torch_ver}+rocm6.4", dockerfile)
+            self.assertIn(f"pytorch-triton-rocm=={triton_ver}", dockerfile)
+
 
 if __name__ == "__main__":
     unittest.main()
