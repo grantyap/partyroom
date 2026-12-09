@@ -15,8 +15,8 @@ const controlPort = Number(process.env.E2E_WORKER_CONTROL_PORT ?? 4199);
 const videoPath = process.env.E2E_VIDEO_PATH ?? resolve(here, "../fixtures/sample.mp4");
 const audioPath = process.env.E2E_AUDIO_PATH ?? resolve(here, "../fixtures/sample.flac");
 
-const videoBytes = await Bun.file(videoPath).arrayBuffer();
-const audioBytes = await Bun.file(audioPath).arrayBuffer();
+const videoBytes = new Uint8Array(await Bun.file(videoPath).arrayBuffer());
+const audioBytes = new Uint8Array(await Bun.file(audioPath).arrayBuffer());
 
 const resolveCounts = new Map<string, number>();
 const holds = new Map<string, Set<() => void>>();
@@ -102,7 +102,9 @@ Welcome to Partyroom
 sing along
 `;
 
-const idlePollIntervalMs = Number(process.env.E2E_WORKER_POLL_MS ?? 400);
+// Convex wakes workers directly via ACTIVITY_WORKER_WAKE_URLS, so idle polling
+// only acts as a low-pressure safety net against the SQLite local backend.
+const idlePollIntervalMs = Number(process.env.E2E_WORKER_POLL_MS ?? 1_000);
 
 const workers = [
   new ActivityWorker({
@@ -139,7 +141,7 @@ const workers = [
         await context.reportProgress(1, "Uploading media");
         const artifactId = await context.uploadArtifact(
           "artifactId",
-          new Uint8Array(videoBytes),
+          videoBytes,
           "video/mp4",
         );
         return {
@@ -158,8 +160,8 @@ const workers = [
         }
         await context.reportProgress(1, "Uploading media");
         const [videoArtifactId, audioArtifactId] = await Promise.all([
-          context.uploadArtifact("videoArtifactId", new Uint8Array(videoBytes), "video/mp4"),
-          context.uploadArtifact("audioArtifactId", new Uint8Array(audioBytes), "audio/flac"),
+          context.uploadArtifact("videoArtifactId", videoBytes, "video/mp4"),
+          context.uploadArtifact("audioArtifactId", audioBytes, "audio/flac"),
         ]);
         return {
           videoArtifactId,
@@ -173,7 +175,7 @@ const workers = [
         await context.reportProgress(0.5, "Extracting audio");
         const artifactId = await context.uploadArtifact(
           "artifactId",
-          new Uint8Array(audioBytes),
+          audioBytes,
           "audio/flac",
         );
         return { artifactId, duration: 15, contentType: "audio/flac" };
@@ -182,7 +184,7 @@ const workers = [
         await context.reportProgress(0.5, "Building final video");
         const artifactId = await context.uploadArtifact(
           "artifactId",
-          new Uint8Array(videoBytes),
+          videoBytes,
           "video/mp4",
         );
         return { artifactId, duration: 15, contentType: "video/mp4" };
@@ -200,8 +202,8 @@ const workers = [
       defineHandler(mediaActivities.separate, async (context: ActivityContext) => {
         await context.reportProgress(0.5, "Separating stems");
         const [instrumentalArtifactId, vocalsArtifactId] = await Promise.all([
-          context.uploadArtifact("instrumentalArtifactId", new Uint8Array(audioBytes), "audio/flac"),
-          context.uploadArtifact("vocalsArtifactId", new Uint8Array(audioBytes), "audio/flac"),
+          context.uploadArtifact("instrumentalArtifactId", audioBytes, "audio/flac"),
+          context.uploadArtifact("vocalsArtifactId", audioBytes, "audio/flac"),
         ]);
         return {
           instrumentalArtifactId,
@@ -292,6 +294,10 @@ const workers = [
   }),
 ];
 
+const workersByQueue = new Map<string, ActivityWorker>(
+  workers.map((worker) => [worker.health().taskQueue, worker]),
+);
+
 for (const worker of workers) worker.start();
 
 const server = Bun.serve({
@@ -301,6 +307,11 @@ const server = Bun.serve({
     const url = new URL(request.url);
     if (url.pathname === "/health") return Response.json({ ok: true });
     if (url.pathname === "/api/search") return Response.json([]);
+    if (request.method === "POST" && url.pathname.startsWith("/wake/")) {
+      const queue = url.pathname.slice("/wake/".length);
+      const worker = workersByQueue.get(queue);
+      return worker ? worker.handleWakeRequest(request) : new Response("Not found", { status: 404 });
+    }
     if (request.method === "POST" && url.pathname === "/hold") {
       const stage = url.searchParams.get("stage");
       const name = url.searchParams.get("name");

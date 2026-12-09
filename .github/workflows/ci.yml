@@ -9,14 +9,132 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  affected:
+    name: Compute affected workspaces (Turborepo)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      javascript: ${{ steps.turbo.outputs.javascript }}
+      e2e: ${{ steps.turbo.outputs.e2e }}
+      python: ${{ steps.turbo.outputs.python }}
+      python_matrix: ${{ steps.turbo.outputs.python_matrix }}
+      python_mac: ${{ steps.turbo.outputs.python_mac }}
+      python_mac_lyrics: ${{ steps.turbo.outputs.python_mac_lyrics }}
+      python_mac_stem: ${{ steps.turbo.outputs.python_mac_stem }}
+      gpu_deployability: ${{ steps.turbo.outputs.gpu_deployability }}
+      images: ${{ steps.turbo.outputs.images }}
+      images_matrix: ${{ steps.turbo.outputs.images_matrix }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - id: turbo
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          TURBO_NO_UPDATE_NOTIFIER: "1"
+        run: |
+          set -euo pipefail
+          full_run=false
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] \
+            || { [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; } \
+            || [ -z "${BASE_SHA}" ] \
+            || [ "${BASE_SHA}" = "0000000000000000000000000000000000000000" ]; then
+            full_run=true
+          fi
+
+          if [ "$full_run" = "true" ]; then
+            affected_json=$(bunx turbo@2.9.14 ls --output=json)
+          else
+            if ! affected_json=$(TURBO_SCM_BASE="${BASE_SHA}" TURBO_SCM_HEAD="${HEAD_SHA}" bunx turbo@2.9.14 ls --affected --output=json); then
+              echo "::warning::turbo ls --affected failed; falling back to all workspaces"
+              affected_json=$(bunx turbo@2.9.14 ls --output=json)
+            fi
+          fi
+
+          # Strip any leading Turbo banner line before the JSON object.
+          pkgs=$(echo "$affected_json" | sed -n '/^{/,$p' | jq -c '[(.packages.items // [])[].name]')
+          echo "Affected packages: $pkgs"
+
+          has() { echo "$pkgs" | jq -e --arg n "$1" 'index($n) != null' >/dev/null; }
+          has_any() {
+            for name in "$@"; do
+              if has "$name"; then return 0; fi
+            done
+            return 1
+          }
+
+          out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+
+          if [ "$(echo "$pkgs" | jq 'length')" -gt 0 ]; then out javascript true; else out javascript false; fi
+          if has "web"; then out e2e true; else out e2e false; fi
+
+          python_matrix=$(jq -cn --argjson pkgs "$pkgs" '
+            [
+              {
+                project: "packages/activity-worker-python",
+                extras: "",
+                triggers: ["@partyroom/activity-worker-python", "@partyroom/annotations-worker", "@partyroom/lyrics-worker", "@partyroom/stem-worker"]
+              },
+              {
+                project: "apps/lyrics-worker",
+                extras: "--extra cpu",
+                triggers: ["@partyroom/lyrics-worker"]
+              },
+              {
+                project: "apps/annotations-worker",
+                extras: "",
+                triggers: ["@partyroom/annotations-worker"]
+              }
+            ]
+            | map(select(.triggers | any(. as $t | $pkgs | index($t) != null)) | {project, extras})
+          ')
+          out python_matrix "$python_matrix"
+          if [ "$(echo "$python_matrix" | jq 'length')" -gt 0 ]; then out python true; else out python false; fi
+
+          mac_lyrics=false; mac_stem=false
+          has "@partyroom/lyrics-worker" && mac_lyrics=true
+          has "@partyroom/stem-worker" && mac_stem=true
+          out python_mac_lyrics "$mac_lyrics"
+          out python_mac_stem "$mac_stem"
+          if [ "$mac_lyrics" = "true" ] || [ "$mac_stem" = "true" ]; then out python_mac true; else out python_mac false; fi
+
+          if has_any "@partyroom/stem-worker" "@partyroom/lyrics-worker"; then
+            out gpu_deployability true
+          else
+            out gpu_deployability false
+          fi
+
+          images_matrix=$(jq -cn --argjson pkgs "$pkgs" '
+            [
+              {image: "web", dockerfile: "apps/web/Dockerfile", pkg: "web"},
+              {image: "backend-deploy", dockerfile: "packages/backend/Dockerfile", pkg: "@partyroom/backend"},
+              {image: "media-worker", dockerfile: "apps/media-worker/Dockerfile", pkg: "@partyroom/media-worker"},
+              {image: "annotations-worker", dockerfile: "apps/annotations-worker/Dockerfile", pkg: "@partyroom/annotations-worker"},
+              {image: "stem-worker", dockerfile: "apps/stem-worker/Dockerfile", pkg: "@partyroom/stem-worker"},
+              {image: "lyrics-worker", dockerfile: "apps/lyrics-worker/Dockerfile", pkg: "@partyroom/lyrics-worker"},
+              {image: "metadata-worker", dockerfile: "apps/metadata-worker/Dockerfile", pkg: "@partyroom/metadata-worker"}
+            ]
+            | map(select(.pkg as $p | $pkgs | index($p) != null) | {image, dockerfile})
+          ')
+          out images_matrix "$images_matrix"
+          if [ "$(echo "$images_matrix" | jq 'length')" -gt 0 ]; then out images true; else out images false; fi
+
   javascript:
     name: JavaScript tests and types
+    needs: [affected]
+    if: needs.affected.outputs.javascript == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -26,37 +144,44 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.cache/convex/binaries
+          key: js-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            js-cache-${{ runner.os }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-
       - run: bun install --frozen-lockfile
-      - run: bun run check-types
-      - run: bun run --cwd apps/web check
-      - name: Bun suites (Vitest suites run separately)
-        run: bun test scripts apps/web/src/lib packages/activity-worker/src apps/media-worker/src apps/metadata-worker/src
-      - run: bun run --cwd packages/backend test:once
-      - run: bun run --cwd packages/activities test
-      - name: Generated activity contracts stay committed
+      - name: Run typechecks, Svelte check, and unit tests via Turborepo
+        env:
+          TURBO_NO_UPDATE_NOTIFIER: "1"
+        run: bunx turbo run check-types check test //#test:scripts --ui=stream --output-logs=new-only
+      - name: Generated activity contracts and Convex types stay committed
         run: |
+          set -euo pipefail
           bun run generate:activities
           git diff --exit-code -- apps/*/app/activities_generated.py packages/media-activities/generated/contracts.json
-      - name: Generated Convex types stay committed
-        run: |
           bun run generate:convex
           git diff --exit-code -- packages/backend/convex/_generated packages/activities/component/_generated
           test -z "$(git ls-files --others --exclude-standard -- packages/backend/convex/_generated packages/activities/component/_generated)"
 
   python:
     name: Python tests (${{ matrix.project }})
+    needs: [affected]
+    if: needs.affected.outputs.python == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - project: packages/activity-worker-python
-            extras: ""
-          - project: apps/lyrics-worker
-            extras: --extra cpu
-          - project: apps/annotations-worker
-            extras: ""
+        include: ${{ fromJSON(needs.affected.outputs.python_matrix) }}
     defaults:
       run:
         working-directory: ${{ matrix.project }}
@@ -69,38 +194,25 @@ jobs:
           version: 0.11.28
           python-version: "3.12"
           enable-cache: true
-      - run: |
-          if ! command -v ffmpeg >/dev/null || ! dpkg -s libsndfile1 >/dev/null 2>&1; then
-            sudo apt-get -o Acquire::http::Timeout=5 -o Acquire::Retries=1 update
-            sudo apt-get -o Acquire::http::Timeout=5 -o Acquire::Retries=1 install -y --no-install-recommends ffmpeg libsndfile1
-          fi
+          cache-suffix: ${{ matrix.project }}
+          cache-dependency-glob: |
+            ${{ matrix.project }}/uv.lock
+            packages/activity-worker-python/pyproject.toml
       - run: uv sync --frozen ${{ matrix.extras }}
       - run: .venv/bin/python -m unittest discover -s tests -v
-      - name: Production topology checker regression tests
+      - name: Repository Python script regression tests
         if: matrix.project == 'packages/activity-worker-python'
-        run: .venv/bin/python -m unittest discover -s ../../scripts -p test_check_production.py -v
-      - name: Mailpit smoke matching tests
-        if: matrix.project == 'packages/activity-worker-python'
-        run: .venv/bin/python -m unittest discover -s ../../scripts -p test_mailpit_smoke.py -v
-      - name: Cross-platform Python worker dependency parity tests
-        if: matrix.project == 'packages/activity-worker-python'
-        run: .venv/bin/python -m unittest discover -s ../../scripts -p test_worker_dependencies.py -v
+        run: |
+          .venv/bin/python -m unittest discover -s ../../scripts -p test_check_production.py -v
+          .venv/bin/python -m unittest discover -s ../../scripts -p test_mailpit_smoke.py -v
+          .venv/bin/python -m unittest discover -s ../../scripts -p test_worker_dependencies.py -v
 
   python-mac:
-    name: Python tests macOS arm64 (${{ matrix.project }})
+    name: Python tests macOS arm64
+    needs: [affected]
+    if: needs.affected.outputs.python_mac == 'true'
     runs-on: macos-15
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - project: apps/lyrics-worker
-            args: --group mac
-          - project: apps/stem-worker
-            args: --group mac
-    defaults:
-      run:
-        working-directory: ${{ matrix.project }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -110,79 +222,167 @@ jobs:
           version: 0.11.28
           python-version: "3.12"
           enable-cache: true
-      - run: uv sync --frozen ${{ matrix.args }}
-      - run: .venv/bin/python -m unittest discover -s tests -v
+          prune-cache: false
+          cache-suffix: mac-workers
+          cache-dependency-glob: |
+            apps/lyrics-worker/uv.lock
+            apps/stem-worker/uv.lock
+            packages/activity-worker-python/pyproject.toml
+      - name: Test Apple Silicon workers in parallel
+        env:
+          RUN_LYRICS: ${{ needs.affected.outputs.python_mac_lyrics }}
+          RUN_STEM: ${{ needs.affected.outputs.python_mac_stem }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ci-mac
+          pids=()
+          names=()
+          run_mac_suite() {
+            local name="$1"
+            local dir="$2"
+            (
+              cd "$dir"
+              uv sync --frozen --group mac
+              .venv/bin/python -m unittest discover -s tests -v
+            ) >"/tmp/ci-mac/${name}.log" 2>&1 &
+            pids+=("$!")
+            names+=("$name")
+          }
+          if [ "$RUN_LYRICS" = "true" ]; then
+            run_mac_suite lyrics-worker apps/lyrics-worker
+          fi
+          if [ "$RUN_STEM" = "true" ]; then
+            run_mac_suite stem-worker apps/stem-worker
+          fi
+          status=0
+          for i in "${!pids[@]}"; do
+            if ! wait "${pids[$i]}"; then
+              echo "::error::macOS ${names[$i]} tests failed"
+              status=1
+            fi
+            echo "=== macOS ${names[$i]} ==="
+            cat "/tmp/ci-mac/${names[$i]}.log"
+          done
+          exit "$status"
 
   images:
     name: Production image (${{ matrix.image }})
+    needs: [affected]
+    if: needs.affected.outputs.images == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - image: web
-            dockerfile: apps/web/Dockerfile
-          - image: backend-deploy
-            dockerfile: packages/backend/Dockerfile
-          - image: media-worker
-            dockerfile: apps/media-worker/Dockerfile
-          - image: annotations-worker
-            dockerfile: apps/annotations-worker/Dockerfile
-          - image: stem-worker
-            dockerfile: apps/stem-worker/Dockerfile
-          - image: lyrics-worker
-            dockerfile: apps/lyrics-worker/Dockerfile
-          - image: metadata-worker
-            dockerfile: apps/metadata-worker/Dockerfile
+        include: ${{ fromJSON(needs.affected.outputs.images_matrix) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: matrix.image == 'web'
         with:
           bun-version: 1.4.4
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve GHCR build cache reference
+        id: cache
+        env:
+          IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          repo_lc=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+          ref="ghcr.io/${repo_lc}/ci-cache:${{ matrix.image }}"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          if [ "${IS_FORK_PR}" = "true" ]; then
+            echo "cache_to=" >> "$GITHUB_OUTPUT"
+          else
+            echo "cache_to=type=registry,ref=${ref},mode=max,compression=zstd,oci-mediatypes=true,image-manifest=true,ignore-error=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build and verify web production image
+        if: matrix.image == 'web'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: ${{ matrix.dockerfile }}
           load: true
-          tags: partyroom-ci-${{ matrix.image }}:test
+          tags: partyroom-ci-web:test
           build-args: |
             ORIGIN=http://localhost:3000
             PUBLIC_CONVEX_URL=http://localhost:3210
             PUBLIC_CONVEX_SITE_URL=http://localhost:3211
             PUBLIC_FEEDBACK_FORM_URL=https://example.com/feedback
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
+          cache-to: ${{ steps.cache.outputs.cache_to }}
       - name: Web runtime starts and renders login without workspace source
         if: matrix.image == 'web'
         run: bun scripts/check-web-runtime.ts partyroom-ci-web:test
-      - name: Media worker image ships yt-dlp, ffmpeg, deno, and bundled server
-        if: matrix.image == 'media-worker'
-        run: >-
-          docker run --rm --entrypoint sh partyroom-ci-media-worker:test -c
-          'yt-dlp --version && ffmpeg -version | head -n 1 && deno --version | head -n 1 && bun --version && test -s /workspace/server.js'
-      - name: Annotations unit tests run inside the built image
-        if: matrix.image == 'annotations-worker'
-        run: docker run --rm -w /src -v "$PWD/apps/annotations-worker:/src:ro" -e PYTHONPATH=/src partyroom-ci-annotations-worker:test python3 -m unittest discover -s /src/tests -v
-      - name: Stem unit tests use the image's audio-separator dependency
-        if: matrix.image == 'stem-worker'
-        run: docker run --rm -w /src -v "$PWD/apps/stem-worker:/src:ro" -e PYTHONPATH=/src partyroom-ci-stem-worker:test python3 -m unittest discover -s /src/tests -v
-      - name: Lyrics unit tests run inside the built CPU image
-        if: matrix.image == 'lyrics-worker'
-        run: docker run --rm -w /src -v "$PWD/apps/lyrics-worker:/src:ro" -e PYTHONPATH=/src partyroom-ci-lyrics-worker:test python3 -m unittest discover -s /src/tests -v
-      - name: Metadata worker image ships Ollama, flock, Bun, and bundled scripts
-        if: matrix.image == 'metadata-worker'
-        run: >-
-          docker run --rm --entrypoint sh partyroom-ci-metadata-worker:test -c
-          'ollama --version && flock --version && bun --version && test -s /workspace/server.js && test -s /workspace/inference.js'
+      - name: Build and verify image in BuildKit (cacheonly, no docker load)
+        if: matrix.image != 'web'
+        env:
+          IMAGE: ${{ matrix.image }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          CACHE_REF: ${{ steps.cache.outputs.ref }}
+          CACHE_TO: ${{ steps.cache.outputs.cache_to }}
+        run: |
+          set -euo pipefail
+          case "$IMAGE" in
+            backend-deploy)
+              verify_step='RUN test -x /usr/local/bin/deploy-convex && test -s /usr/local/bin/run-workflow-drain && test -x /usr/local/bin/generate_key'
+              ;;
+            media-worker)
+              verify_step='RUN yt-dlp --version && ffmpeg -version | head -n 1 && deno --version | head -n 1 && bun --version && test -s /workspace/server.js'
+              ;;
+            metadata-worker)
+              verify_step='RUN ollama --version && flock --version && bun --version && test -s /workspace/server.js && test -s /workspace/inference.js'
+              ;;
+            annotations-worker|stem-worker|lyrics-worker)
+              verify_step="WORKDIR /src
+          ENV PYTHONPATH=/src PYTHONDONTWRITEBYTECODE=1
+          RUN --mount=type=bind,source=apps/${IMAGE},target=/src python3 -m unittest discover -s /src/tests -v"
+              ;;
+            *)
+              echo "Unknown image: $IMAGE" >&2
+              exit 1
+              ;;
+          esac
+
+          cache_to_hcl="[]"
+          if [ -n "${CACHE_TO}" ]; then
+            cache_to_hcl="[\"${CACHE_TO}\"]"
+          fi
+
+          docker buildx bake -f - verify <<EOF
+          target "prod" {
+            context    = "."
+            dockerfile = "${DOCKERFILE}"
+            cache-from = ["type=registry,ref=${CACHE_REF}"]
+          }
+
+          target "verify" {
+            context = "."
+            contexts = {
+              prod = "target:prod"
+            }
+            dockerfile-inline = <<-DOCKERFILE
+              FROM prod
+              ${verify_step}
+          DOCKERFILE
+            output     = ["type=cacheonly"]
+            cache-from = ["type=registry,ref=${CACHE_REF}"]
+            cache-to   = ${cache_to_hcl}
+          }
+          EOF
 
   gpu-deployability:
     name: GPU Dockerfiles and lockfiles (NVIDIA & AMD)
+    needs: [affected]
+    if: needs.affected.outputs.gpu_deployability == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -191,25 +391,48 @@ jobs:
         with:
           version: 0.11.28
           python-version: "3.12"
-          enable-cache: true
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - name: Lint GPU Dockerfiles with BuildKit check
+      - name: Lint GPU Dockerfiles and verify frozen uv resolution in parallel
         run: |
-          docker buildx build --check -f apps/stem-worker/Dockerfile.nvidia .
-          docker buildx build --check -f apps/stem-worker/Dockerfile.amd .
-          docker buildx build --check -f apps/lyrics-worker/Dockerfile --build-arg PYTORCH_ACCELERATOR=cu128 .
-          docker buildx build --check -f apps/lyrics-worker/Dockerfile --build-arg PYTORCH_ACCELERATOR=rocm64 .
-      - name: Verify frozen uv resolution for NVIDIA and AMD extras
-        run: |
-          (cd apps/lyrics-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra cu128)
-          (cd apps/lyrics-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra rocm64)
-          (cd apps/stem-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra nvidia)
-          (cd apps/stem-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra amd)
+          set -euo pipefail
+          mkdir -p /tmp/ci-gpu
+          pids=()
+          names=()
+          run_check() {
+            local name="$1"
+            shift
+            ("$@" >"/tmp/ci-gpu/${name}.log" 2>&1) &
+            pids+=("$!")
+            names+=("$name")
+          }
+          run_check stem-nvidia-dockerfile docker buildx build --check -f apps/stem-worker/Dockerfile.nvidia .
+          run_check stem-amd-dockerfile docker buildx build --check -f apps/stem-worker/Dockerfile.amd .
+          run_check lyrics-cu128-dockerfile docker buildx build --check -f apps/lyrics-worker/Dockerfile --build-arg PYTORCH_ACCELERATOR=cu128 .
+          run_check lyrics-rocm64-dockerfile docker buildx build --check -f apps/lyrics-worker/Dockerfile --build-arg PYTORCH_ACCELERATOR=rocm64 .
+          run_check lyrics-cu128-uv bash -c 'cd apps/lyrics-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra cu128'
+          run_check lyrics-rocm64-uv bash -c 'cd apps/lyrics-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra rocm64'
+          run_check stem-nvidia-uv bash -c 'cd apps/stem-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra nvidia'
+          run_check stem-amd-uv bash -c 'cd apps/stem-worker && uv sync --frozen --dry-run --no-dev --no-install-project --extra amd'
+          status=0
+          for i in "${!pids[@]}"; do
+            if ! wait "${pids[$i]}"; then
+              echo "::error::${names[$i]} failed"
+              status=1
+            fi
+            echo "=== ${names[$i]} ==="
+            cat "/tmp/ci-gpu/${names[$i]}.log"
+          done
+          exit "$status"
 
   e2e:
-    name: Browser E2E tests
+    name: Browser E2E tests (${{ matrix.shard }}/3)
+    needs: [affected]
+    if: needs.affected.outputs.e2e == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -217,14 +440,49 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.cache/convex/binaries
+          key: js-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            js-cache-${{ runner.os }}-
       - run: bun install --frozen-lockfile
-      - run: bun run --cwd apps/web playwright install --with-deps chromium
-      - run: bun run test:e2e
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          version=$(bun -e '
+            for (const p of ["apps/web/node_modules/@playwright/test/package.json", "node_modules/@playwright/test/package.json"]) {
+              const f = Bun.file(p);
+              if (await f.exists()) {
+                console.log((await f.json()).version);
+                process.exit(0);
+              }
+            }
+            process.exit(1);
+          ')
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+            bun run --cwd apps/web playwright install chromium
+          fi
+          chromium_bin=$(find ~/.cache/ms-playwright -path '*/chrome-linux*/chrome' -o -path '*/chrome-headless-shell-linux*/chrome-headless-shell' | head -n 1)
+          if [ -z "$chromium_bin" ] || ldd "$chromium_bin" 2>/dev/null | grep -q "not found"; then
+            bun run --cwd apps/web playwright install-deps chromium
+          fi
+      - run: bun run --cwd apps/web test:e2e -- --shard=${{ matrix.shard }}/3
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: playwright-report
+          name: playwright-report-shard-${{ matrix.shard }}
           path: |
             apps/web/playwright-report
             apps/web/test-results
@@ -233,12 +491,13 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [javascript, python, python-mac, images, gpu-deployability, e2e]
+    needs: [affected, javascript, python, python-mac, images, gpu-deployability, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     env:
       RESULTS: ${{ toJSON(needs) }}
     steps:
-      - name: Every suite must pass
+      - name: Every required suite must pass
         run: |
-          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'
+          echo "$RESULTS" | jq .
+          echo "$RESULTS" | jq -e '.affected.result == "success" and all(.[]; .result == "success" or .result == "skipped")'

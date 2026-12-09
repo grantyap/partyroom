@@ -1,18 +1,18 @@
-FROM oven/bun:1.4.4-debian AS application
+FROM oven/bun:1.4.4-debian AS prune
+
 WORKDIR /workspace
-COPY package.json bun.lock ./
-COPY apps/metadata-worker/package.json ./apps/metadata-worker/
-COPY packages/activity-worker/package.json ./packages/activity-worker/
-COPY packages/activities/package.json ./packages/activities/
-COPY packages/media-activities/package.json ./packages/media-activities/
-COPY packages/config/package.json ./packages/config/
-COPY packages/env/package.json ./packages/env/
-RUN bun install --frozen-lockfile --production --filter @partyroom/metadata-worker
-COPY apps/metadata-worker/src ./apps/metadata-worker/src
-COPY packages/activity-worker/src ./packages/activity-worker/src
-COPY packages/activities/src ./packages/activities/src
-COPY packages/activities/protocol.ts ./packages/activities/
-COPY packages/media-activities/src ./packages/media-activities/src
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun add -g turbo@2.9.14
+COPY . .
+RUN turbo prune @partyroom/metadata-worker --docker
+
+FROM oven/bun:1.4.4-debian AS application
+
+WORKDIR /workspace
+COPY --from=prune /workspace/out/json/ ./
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --production --filter @partyroom/metadata-worker
+COPY --from=prune /workspace/out/full/ ./
 RUN bun build apps/metadata-worker/src/server.ts apps/metadata-worker/src/inference.ts --target=bun --outdir=/out --minify
 
 FROM ollama/ollama:0.40.11
