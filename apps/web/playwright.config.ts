@@ -6,7 +6,9 @@ const baseURL = `http://127.0.0.1:${webPort}`;
 export default defineConfig({
   testDir: "./e2e",
   testMatch: "**/*.spec.ts",
-  fullyParallel: false,
+  // Allow Playwright --shard to split tests within room-flow.spec.ts across CI
+  // runners while keeping each local Convex SQLite backend single-worker.
+  fullyParallel: true,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
   timeout: 90_000,

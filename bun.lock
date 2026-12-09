@@ -19,9 +19,15 @@
     },
     "apps/annotations-worker": {
       "name": "@partyroom/annotations-worker",
+      "dependencies": {
+        "@partyroom/activity-worker-python": "workspace:*",
+      },
     },
     "apps/lyrics-worker": {
       "name": "@partyroom/lyrics-worker",
+      "dependencies": {
+        "@partyroom/activity-worker-python": "workspace:*",
+      },
     },
     "apps/media-worker": {
       "name": "@partyroom/media-worker",
@@ -49,6 +55,9 @@
     },
     "apps/stem-worker": {
       "name": "@partyroom/stem-worker",
+      "dependencies": {
+        "@partyroom/activity-worker-python": "workspace:*",
+      },
     },
     "apps/web": {
       "name": "web",
@@ -135,6 +144,9 @@
         "@types/bun": "catalog:",
         "typescript": "catalog:",
       },
+    },
+    "packages/activity-worker-python": {
+      "name": "@partyroom/activity-worker-python",
     },
     "packages/backend": {
       "name": "@partyroom/backend",
@@ -468,6 +480,8 @@
     "@partyroom/activities": ["@partyroom/activities@workspace:packages/activities"],
 
     "@partyroom/activity-worker": ["@partyroom/activity-worker@workspace:packages/activity-worker"],
+
+    "@partyroom/activity-worker-python": ["@partyroom/activity-worker-python@workspace:packages/activity-worker-python"],
 
     "@partyroom/annotations-worker": ["@partyroom/annotations-worker@workspace:apps/annotations-worker"],
 

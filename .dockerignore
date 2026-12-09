@@ -7,5 +7,10 @@
 **/.turbo
 **/.pytest_cache
 **/dist
+**/build
+**/.svelte-kit
 **/coverage
+**/playwright-report
+**/test-results
+apps/web/e2e
 **/.DS_Store

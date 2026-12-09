@@ -438,6 +438,7 @@ test.describe("Room flow", () => {
       expect(Math.abs(guestTime - hostTime)).toBeLessThan(3);
       expect(guestErrors).toEqual([]);
     } finally {
+      await guestPage.close({ runBeforeUnload: true }).catch(() => undefined);
       await guestContext.close();
     }
 
@@ -514,6 +515,7 @@ test.describe("Room flow", () => {
 
       expect(guestErrors).toEqual([]);
     } finally {
+      await guestPage.close({ runBeforeUnload: true }).catch(() => undefined);
       await guestContext.close();
     }
 
