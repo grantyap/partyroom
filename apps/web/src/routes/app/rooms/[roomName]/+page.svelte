@@ -320,7 +320,7 @@
 							><Radio size={15} /> THE STAGE</span
 						>
 						<div
-							class="flex gap-[.4rem] [&_button]:rounded-lg [&_button]:border-(--stage-tool-border) [&_button]:bg-(--stage-tool-background) [&_button]:text-(--stage-tool-foreground) [&_button]:shadow-none [&_button:hover]:bg-(--stage-tool-hover) max-[800px]:[&_button]:h-[1.9rem] max-[800px]:[&_button]:px-2 max-[800px]:[&_button]:text-[.65rem]"
+							class="flex gap-[.4rem] [&_button]:rounded-lg [&_button]:border-(--stage-tool-border) [&_button]:bg-(--stage-tool-background) [&_button]:text-(--stage-tool-foreground) [&_button]:shadow-none [&_button:hover]:bg-(--stage-tool-hover) [&_button:hover]:text-(--stage-tool-foreground) max-[800px]:[&_button]:h-[1.9rem] max-[800px]:[&_button]:px-2 max-[800px]:[&_button]:text-[.65rem]"
 						>
 							<Playback.TvMode />
 						</div>
