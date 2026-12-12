@@ -20,13 +20,12 @@ bun install
 
 ## Branch history
 
-Target all pull requests, including hotfixes, at `develop` and use **Rebase and
-merge**. Keep history linear. When `develop` is ahead of `main`, GitHub Actions
-opens or updates a `Promote develop to main` PR for review; approving that PR
-once `CI required` passes fast-forwards `main` to the exact reviewed commit
-without rewriting SHAs. Full CI on `main` then gates production deployment.
-Never manually merge a promotion PR or push directly to `main`. See
-[CI and promotion](.github/CI.md#promoting-develop-to-main) for recovery.
+Target all feature and hotfix pull requests at `develop` and use **Rebase and
+merge** so `develop` keeps a clean linear history. To release, open a pull
+request from `develop` into `main` and merge it with **Create a merge commit**
+(enforced on `main` so commit SHAs stay aligned without rewriting `develop`).
+Full CI on `main` then gates production deployment. See
+[CI and promotion](.github/CI.md#promoting-develop-to-main) for branch rules.
 
 For an issue fully resolved by a PR, put `Closes #123` on its own line in the
 PR description (one line per issue, or comma-separated issue numbers). A merged
