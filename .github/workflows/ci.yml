@@ -501,3 +501,35 @@ jobs:
         run: |
           echo "$RESULTS" | jq .
           echo "$RESULTS" | jq -e '.affected.result == "success" and all(.[]; .result == "success" or .result == "skipped")'
+
+  promote:
+    name: Fast-forward main
+    needs: required
+    if: >-
+      !cancelled() && needs.required.result == 'success' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
+      github.repository == 'grantyap/partyroom'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: main-promotion
+    permissions:
+      contents: read
+    steps:
+      # A deploy key lets the push trigger full main CI and the production release.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.MAIN_PROMOTION_KEY }}
+      - name: Push only the tested develop commit
+        shell: bash
+        run: |
+          git fetch --no-tags origin refs/heads/main refs/heads/develop
+          if [[ "$(git rev-parse origin/develop)" != "$GITHUB_SHA" ]]; then
+            echo "Skipping a superseded develop run."
+            exit 0
+          fi
+          if ! git merge-base --is-ancestor origin/main "$GITHUB_SHA"; then
+            echo "::error::main has diverged from develop. Investigate before promoting."
+            exit 1
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/main"

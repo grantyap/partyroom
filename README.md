@@ -20,17 +20,16 @@ bun install
 
 ## Branch history
 
-Keep commit history linear: do not create merge commits. Merge pull requests with
-GitHub's squash or rebase option. When `main` advances, rebase `develop` onto
-the updated `main`, preserving commits unique to `develop`. If the shared branch
-must be rewritten, fetch first and use an explicit `--force-with-lease` for the
-previously observed `develop` commit; stop if it has changed. Rebase open branches
-that depend on `develop` after the update.
+Target all pull requests, including hotfixes, at `develop` and use **Rebase and
+merge**. Keep history linear. After push CI passes on `develop`, GitHub Actions
+fast-forwards `main` to the same tested commit. Full CI on `main` then gates
+production deployment. Never open a promotion PR or push directly to `main`.
+See [CI and promotion](.github/CI.md#promoting-develop-to-main) for recovery.
 
 For an issue fully resolved by a PR, put `Closes #123` on its own line in the
 PR description (one line per issue, or comma-separated issue numbers). A merged
-PR targeting `develop` closes those local issues automatically. GitHub handles
-closing keywords for PRs targeting `main`. Use `Related to #123` for partial work.
+PR targeting `develop` closes those local issues automatically. Use
+`Related to #123` for partial work.
 
 ## T3 worktrees
 
