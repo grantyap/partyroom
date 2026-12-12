@@ -104,6 +104,7 @@ export const request = internalMutation({
     requestKey: v.string(),
     encryptedSource: v.string(),
     sourceIv: v.string(),
+    searchTitle: v.optional(v.string()),
   },
   returns: v.object({
     jobId: v.id("mediaJobs"),
@@ -135,6 +136,7 @@ export const request = internalMutation({
       roomId: args.roomId,
       roomMediaId: result.roomMediaId,
       addedBy: args.requestedBy,
+      searchTitle: args.searchTitle,
     });
     return result;
   },

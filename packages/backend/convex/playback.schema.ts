@@ -10,11 +10,13 @@ const queueItemBase = {
 export const processingQueueItem = v.object({
   ...queueItemBase,
   kind: v.literal("processing"),
+  title: v.optional(v.string()),
 });
 
 export const failedQueueItem = v.object({
   ...queueItemBase,
   kind: v.literal("failed"),
+  title: v.optional(v.string()),
   message: v.string(),
 });
 

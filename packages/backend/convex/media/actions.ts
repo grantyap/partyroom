@@ -6,7 +6,7 @@ import { roomError, roomErrorCodes } from "../roomErrors";
 import { encryptSourceUrl, hashRequest } from "./crypto";
 
 export const requestMedia = action({
-  args: { roomId: v.id("rooms"), url: v.string() },
+  args: { roomId: v.id("rooms"), url: v.string(), searchTitle: v.optional(v.string()) },
   returns: v.object({
     jobId: v.id("mediaJobs"),
     roomMediaId: v.id("roomMedia"),
@@ -14,7 +14,7 @@ export const requestMedia = action({
   }),
   handler: async (
     ctx,
-    { roomId, url },
+    { roomId, url, searchTitle },
   ): Promise<{
     jobId: Id<"mediaJobs">;
     roomMediaId: Id<"roomMedia">;
@@ -48,6 +48,10 @@ export const requestMedia = action({
       requestKey,
       encryptedSource,
       sourceIv,
+      // A search title is only a temporary label for this queue entry. Never cache it on the asset.
+      searchTitle: /^https:\/\/www\.youtube\.com\/watch\?v=[a-zA-Z0-9_-]{11}$/.test(url)
+        ? searchTitle?.trim().slice(0, 200) || undefined
+        : undefined,
     });
     return { jobId, roomMediaId, created };
   },

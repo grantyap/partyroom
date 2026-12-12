@@ -21,6 +21,7 @@ const audioBytes = new Uint8Array(await Bun.file(audioPath).arrayBuffer());
 const resolveCounts = new Map<string, number>();
 const holds = new Map<string, Set<() => void>>();
 const released = new Set<string>();
+let resolveHold: string | null = null;
 let transcribeHold: string | null = null;
 
 function waitForRelease(name: string, signal: AbortSignal): Promise<void> {
@@ -125,6 +126,7 @@ const workers = [
         const count = (resolveCounts.get(url.href) ?? 0) + 1;
         resolveCounts.set(url.href, count);
         await context.reportProgress(0.5, "Resolving media");
+        if (resolveHold) await waitForRelease(resolveHold, context.signal);
         if (spec.fail && (!spec.retrySucceeds || count === 1)) {
           throw new ApplicationError("Video is private or unavailable", "UnsupportedMedia", true);
         }
@@ -334,6 +336,7 @@ const server = Bun.serve({
     if (request.method === "POST" && url.pathname === "/hold") {
       const stage = url.searchParams.get("stage");
       const name = url.searchParams.get("name");
+      if (stage === "resolve" && name) resolveHold = name;
       if (stage === "transcribe" && name) {
         released.delete(name);
         transcribeHold = name;
@@ -343,6 +346,7 @@ const server = Bun.serve({
     if (request.method === "POST" && url.pathname === "/release") {
       const name = url.searchParams.get("name");
       if (name) {
+        if (resolveHold === name) resolveHold = null;
         if (transcribeHold === name) transcribeHold = null;
         released.add(name);
         for (const wake of holds.get(name) ?? []) wake();
@@ -353,6 +357,7 @@ const server = Bun.serve({
     if (request.method === "POST" && url.pathname === "/reset") {
       resolveCounts.clear();
       released.clear();
+      resolveHold = null;
       transcribeHold = null;
       for (const waiters of holds.values()) {
         for (const wake of waiters) wake();

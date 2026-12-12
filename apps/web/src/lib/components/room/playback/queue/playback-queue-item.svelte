@@ -82,10 +82,8 @@ replace that content while keeping the sortable item shell.
 
 	const media = $derived(playbackContext.mediaById.get(item.roomMedia));
 	const title = $derived(
-		item.kind === "ready"
-			? item.title
-			: (media?.title ??
-					(item.kind === "failed" ? "Unavailable media" : "Processing media…")),
+		item.title ?? media?.title ??
+			(item.kind === "failed" ? "Unavailable media" : "Processing media…"),
 	);
 	const duration = $derived(
 		item.kind === "ready"
@@ -178,6 +176,7 @@ replace that content while keeping the sortable item shell.
 										? {
 												_id: entry._id,
 												roomMedia: entry.roomMedia,
+												title: entry.title,
 												addedBy: entry.addedBy,
 												createdAt: entry.createdAt,
 												kind: "processing" as const,
@@ -244,7 +243,7 @@ replace that content while keeping the sortable item shell.
 		</div>
 		{#if item.availability === "processing" && media}
 			<MediaProgressPopover
-				title={media.title ?? "Resolving media…"}
+				{title}
 				steps={media.steps}
 			/>
 		{/if}

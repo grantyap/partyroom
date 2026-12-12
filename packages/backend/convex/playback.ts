@@ -49,11 +49,13 @@ const processingQueueItemResult = v.object({
   ...queueItemResultBase,
   kind: v.literal("processing"),
   availability: v.literal("processing"),
+  title: v.optional(v.string()),
 });
 const failedQueueItemResult = v.object({
   ...queueItemResultBase,
   kind: v.literal("failed"),
   availability: v.literal("failed"),
+  title: v.optional(v.string()),
   message: v.string(),
 });
 const readyQueueItemFields = {
@@ -225,6 +227,7 @@ async function initialQueueItem(
   ctx: MutationCtx,
   roomMedia: Doc<"roomMedia">,
   addedBy: string,
+  searchTitle?: string,
 ): Promise<QueueItem> {
   const base = {
     key: crypto.randomUUID(),
@@ -237,7 +240,7 @@ async function initialQueueItem(
   const job = await ctx.db.get("mediaJobs", roomMedia.job);
   return job?.state === "failed"
     ? { ...base, kind: "failed", message: job.errorMessage ?? "Media processing failed" }
-    : { ...base, kind: "processing" };
+    : { ...base, kind: "processing", title: searchTitle };
 }
 
 function userCan(room: Doc<"rooms">, userId: string, permission: RoomPermission) {
@@ -301,6 +304,7 @@ function queueItemForClient(item: QueueItem, addedBy: AddedBy) {
     roomMedia: item.roomMedia,
     addedBy,
     createdAt: item.createdAt,
+    title: item.title,
   };
   if (item.kind === "processing") {
     return { ...base, kind: item.kind, availability: item.kind };
@@ -365,14 +369,14 @@ export const clock = action({
 
 export async function enqueueRoomMedia(
   ctx: MutationCtx,
-  args: { roomId: Id<"rooms">; roomMediaId: Id<"roomMedia">; addedBy: string },
+  args: { roomId: Id<"rooms">; roomMediaId: Id<"roomMedia">; addedBy: string; searchTitle?: string },
 ) {
   const roomMedia = await ctx.db.get("roomMedia", args.roomMediaId);
   if (!roomMedia || roomMedia.room !== args.roomId) {
     throw roomError(roomErrorCodes.ROOM_MEDIA_NOT_FOUND, "Room media item not found");
   }
   const playback = await playbackForRoom(ctx, args.roomId);
-  const item = await initialQueueItem(ctx, roomMedia, args.addedBy);
+  const item = await initialQueueItem(ctx, roomMedia, args.addedBy, args.searchTitle);
   await applyPlaybackTransition(ctx, playback, { kind: "enqueue", item });
   return item.key;
 }

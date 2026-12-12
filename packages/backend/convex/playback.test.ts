@@ -182,6 +182,32 @@ describe("room playback aggregate", () => {
     });
   });
 
+  test("a search title belongs only to its queue entry until the worker publishes metadata", async () => {
+    vi.stubEnv("MEDIA_WORKFLOW_DRAIN", "1");
+    vi.stubEnv("WORKER_SIGNING_SECRET", "test-only");
+    const t = convexTest(schema, modules);
+    const { roomId, playbackId } = await seedRoom(t, false);
+    vi.spyOn(authComponent, "getAuthUser").mockResolvedValue({ _id: "owner" } as never);
+    vi.spyOn(authComponent, "getAnyUserById").mockResolvedValue(null);
+    const url = "https://www.youtube.com/watch?v=partyroom-a";
+    const { roomMediaId, jobId } = await t.action(api.media.actions.requestMedia, {
+      roomId,
+      url,
+      searchTitle: "  Search result  ",
+    });
+    const pasted = await t.action(api.media.actions.requestMedia, { roomId, url });
+    expect(pasted.roomMediaId).toBe(roomMediaId);
+    const { queue } = await t.query(api.playback.get, { roomId });
+    expect(queue[0]).toMatchObject({ kind: "processing", title: "Search result" });
+    expect(queue[1]?.title).toBeUndefined();
+
+    await makeReady(t, roomMediaId);
+    const assetId = (await t.run((ctx) => ctx.db.get("roomMedia", roomMediaId)))!.asset!;
+    await t.mutation(internal.playback.onRoomMediaReady, { roomMediaId, jobId, assetId });
+    const playback = await t.run((ctx) => ctx.db.get("roomPlayback", playbackId));
+    expect(playback?.state.queue.map((item) => item.title)).toEqual(["Ready song", "Ready song"]);
+  });
+
   test("processing media becomes current atomically when it becomes ready", async () => {
     const t = convexTest(schema, modules);
     const { roomId, playbackId } = await seedRoom(t);
