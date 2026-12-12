@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from "$app/navigation";
 	import { Button } from "#lib/components/ui/button/index.js";
-	import Duet from "#lib/components/duet.svelte";
+	import RecordSleeve from "#lib/components/record-sleeve.svelte";
 	import Record from "#lib/components/record.svelte";
 	import { ArrowRight, Plus } from "@lucide/svelte";
 	import { useAuth } from "@mmailaender/convex-better-auth-svelte/svelte";
@@ -88,7 +88,7 @@
 				</p>
 				{@render createButton()}
 			</div>
-			<div class="w-40 shrink-0 sm:w-2/5 sm:max-w-64"><Duet /></div>
+			<div class="w-40 shrink-0 sm:w-2/5 sm:max-w-64"><RecordSleeve /></div>
 		</section>
 	{:else if rooms.error}
 		<p role="alert" class="text-destructive">Couldn’t load your rooms. Please refresh the page.</p>

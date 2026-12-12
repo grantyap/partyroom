@@ -2,7 +2,7 @@
 	import type { Snippet } from "svelte";
 	import AppearanceMenu from "../appearance-menu.svelte";
 	import Wordmark from "../wordmark.svelte";
-	import Duet from "../duet.svelte";
+	import RecordSleeve from "../record-sleeve.svelte";
 
 	let { title, children }: { title: string; children: Snippet } = $props();
 </script>
@@ -21,6 +21,6 @@
 			</h1>
 			{@render children()}
 		</div>
-		<div class="hidden md:block"><Duet /></div>
+		<div class="hidden md:block"><RecordSleeve /></div>
 	</main>
 </div>
