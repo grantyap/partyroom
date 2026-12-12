@@ -219,10 +219,10 @@ replace that content while keeping the sortable item shell.
 			<TextScroller {title} class="text-sm font-medium">
 				{title}
 			</TextScroller>
-			<div class="flex min-w-0 items-center gap-1.5 text-[0.65rem] text-muted-foreground">
-				<Avatar userId={item.addedBy._id} class="size-4 border-0">
+			<div class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+				<Avatar userId={item.addedBy._id} class="size-5 border-0">
 					{#if item.addedBy.image}<AvatarImage src={item.addedBy.image} alt="" />{/if}
-					<AvatarFallback class="text-[0.5rem]">{item.addedBy.name.slice(0, 1).toUpperCase()}</AvatarFallback>
+					<AvatarFallback class="text-[.625rem]">{item.addedBy.name.slice(0, 1).toUpperCase()}</AvatarFallback>
 				</Avatar>
 				<span class="truncate">{item.addedBy.name}</span>
 				{#if formatDuration(duration)}<span aria-hidden="true">·</span><span class="shrink-0 tabular-nums">{formatDuration(duration)}</span>{/if}

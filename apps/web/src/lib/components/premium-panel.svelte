@@ -104,13 +104,19 @@
 	{#if !user.data?.emailVerified}
 		<div class={settingsPage ? "space-y-3" : "rounded-2xl border border-border/60 bg-muted/40 p-4"}>
 			<div class="flex items-start gap-3">
-				<div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-					<MailIcon class="size-4" aria-hidden="true" />
-				</div>
+				{#if !settingsPage}
+					<div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
+						<MailIcon class="size-4" aria-hidden="true" />
+					</div>
+				{/if}
 				<div class="min-w-0 flex-1 space-y-1">
-					<h3 class="text-sm font-semibold">{sentTo === user.data?.email ? "Check your inbox" : "Verify your email"}</h3>
-					<p class="text-sm text-muted-foreground">Verify your email to secure your account. Hosting is free during early access.</p>
-					<p class="break-all text-sm text-muted-foreground">{user.data?.email}</p>
+					{#if !settingsPage}
+						<h3 class="text-sm font-semibold">Verify your email</h3>
+					{/if}
+					<p class="text-sm wrap-anywhere">{user.data?.email}</p>
+					<p class="text-sm text-muted-foreground">
+						{sentTo === user.data?.email ? "Check your inbox for the verification link." : "We’ll send a verification link to this address."}
+					</p>
 					<div class="flex flex-wrap items-center gap-1 pt-2">
 						<Button size="sm" variant="outline" disabled={Boolean(busy)} onclick={verifyEmail}>{busy === "verify" ? "Sending…" : sentTo === user.data?.email ? "Resend link" : "Send link"}</Button>
 						<Button size="sm" variant="ghost" class="text-muted-foreground" disabled={Boolean(busy)} onclick={refreshVerification}>{busy === "refresh" ? "Checking…" : "I’ve verified"}</Button>
@@ -140,22 +146,22 @@
 	{/if}
 {/snippet}
 
-<div class="space-y-4">
+<div class={settingsPage ? "py-2" : "space-y-4"}>
 		{#if billing.error || user.error}
 			<p role="alert" class="text-sm text-destructive">We couldn’t load your account. Refresh the page to try again.</p>
 		{:else if !status || !user.data}
 			<p role="status" class="text-sm text-muted-foreground">Loading…</p>
 		{:else}
 			{#if settingsPage}
-				<AnchorHighlight id="email" class="scroll-mt-32 md:scroll-mt-8">
-					<section aria-labelledby="email-heading" class="grid gap-4 border-b py-6 sm:grid-cols-[10rem_1fr] sm:gap-8">
-						<h3 id="email-heading" class="text-sm font-medium">Email verification</h3>
+				<AnchorHighlight id="email" class="scroll-mt-36 md:scroll-mt-24">
+					<section aria-labelledby="email-heading" class="grid gap-4 border-b py-6 lg:grid-cols-[10rem_minmax(0,1fr)] lg:gap-6">
+						<h3 id="email-heading" class="text-base font-semibold tracking-tight">Email verification</h3>
 						<div>{@render verificationCard()}</div>
 					</section>
 				</AnchorHighlight>
-				<AnchorHighlight id="billing" class="scroll-mt-32 md:scroll-mt-8">
-					<section aria-labelledby="billing-heading" class="grid gap-4 py-6 sm:grid-cols-[10rem_1fr] sm:gap-8">
-						<h3 id="billing-heading" class="text-sm font-medium">Billing</h3>
+				<AnchorHighlight id="billing" class="scroll-mt-36 md:scroll-mt-24">
+					<section aria-labelledby="billing-heading" class="grid gap-4 py-6 lg:grid-cols-[10rem_minmax(0,1fr)] lg:gap-6">
+						<h3 id="billing-heading" class="text-base font-semibold tracking-tight">Billing</h3>
 						<div>{@render billingDetails()}</div>
 					</section>
 				</AnchorHighlight>

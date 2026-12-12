@@ -152,14 +152,14 @@
 						</li>
 					{/each}
 					{#if messages.length === 0}
-						<li class="flex-1 py-8 text-center text-sm text-muted-foreground">
-							<MessageCircle class="mx-auto mb-3 size-7 opacity-50" strokeWidth={1.5} />
-							<p class="font-heading font-medium text-foreground">Music is better together</p>
-							<p class="mt-1 text-xs">Say hello to the room.</p>
+						<li class="flex flex-1 flex-col items-center justify-center py-5 text-center text-sm text-muted-foreground">
+							<MessageCircle class="mx-auto mb-3 size-8 text-primary" strokeWidth={1.5} />
+							<p class="font-heading text-xl font-bold tracking-tight text-foreground">No messages yet</p>
+							<p class="mt-1 text-sm">Say hello to the room.</p>
 						</li>
 					{/if}
 					<li class="mt-auto flex items-center gap-2 pt-2">
-						<RoomMembersPopover {members} /><span class="text-[0.65rem] text-muted-foreground">{members.length} here</span>
+						<RoomMembersPopover {members} /><span class="text-xs text-muted-foreground">{members.length} here</span>
 					</li>
 				</ul>
 			</RoomTabs.ScrollArea>
@@ -180,7 +180,7 @@
 		{#if canSend || chatError}
 			<RoomTabs.Footer>
 				{#if canSend}
-					<form class="flex gap-2 border-t bg-muted/20 p-3 sm:p-4" onsubmit={submitMessage}>
+					<form class="flex gap-2 border-t bg-card p-3 sm:p-4" onsubmit={submitMessage}>
 						<Input
 							maxlength={500}
 							bind:value={messageBody}
@@ -206,7 +206,7 @@
 			aria-modal="true"
 			aria-labelledby="guest-chat-name-title"
 		>
-			<div class="w-full max-w-sm rounded-3xl border border-border bg-card p-5 text-card-foreground shadow-xl">
+			<div class="w-full max-w-sm rounded-xl border bg-card p-5 text-card-foreground">
 				<div class="space-y-1.5">
 					<h2 id="guest-chat-name-title" class="font-heading text-lg font-semibold">
 						Choose your chat name

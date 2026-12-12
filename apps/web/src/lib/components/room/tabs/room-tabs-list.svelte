@@ -13,8 +13,8 @@
 	}: ListProps = $props();
 </script>
 
-<div class="shrink-0 border-b px-3 pt-1" data-slot="room-tabs-list">
-	<Tabs.List bind:ref variant="line" class={cn("h-12 w-full p-0 [&>button]:text-xs", className)} {...restProps}>
+<div class="shrink-0 border-b px-2 sm:px-3" data-slot="room-tabs-list">
+	<Tabs.List bind:ref variant="line" class={cn("group-data-horizontal/tabs:h-12 w-full gap-0 p-0 [&>button]:gap-1 [&>button]:px-1 [&>button]:text-[.8125rem] [&>button]:font-semibold", className)} {...restProps}>
 		{@render children?.()}
 	</Tabs.List>
 </div>

@@ -215,7 +215,7 @@
 					<div
 						class="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground"
 					>
-						No synced lyrics available.
+						{playbackContext.playback?.current ? "No synced lyrics available." : "Lyrics will appear here when a song starts."}
 					</div>
 				{/if}
 			{:else if lyrics.cues.length === 0}
@@ -230,7 +230,7 @@
 						{@const isActive = lyrics.activeCueIndex === index}
 						<div
 							bind:this={lyricLines[index]}
-							class="transition-opacity opacity-45 data-[active=true]:opacity-100"
+							class="transition-colors text-muted-foreground data-[active=true]:text-foreground"
 							data-active={isActive ? "true" : undefined}
 						>
 							<KaraokeLyricLine

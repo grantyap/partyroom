@@ -8,13 +8,14 @@
     <link rel="apple-touch-icon" sizes="180x180" href="%sveltekit.assets%/apple-touch-icon.png" />
     <link rel="manifest" href="%sveltekit.assets%/site.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!--
-      Keep html/body backgrounds aligned with the marketing page: iOS Safari
-      uses them to fill safe-area insets outside the content viewport.
-      The marketing +page.svelte sets these via Tailwind html:has(&)/body:has(&)
-      variants. Preserve that behavior when changing the page or its colors;
-      a background on the page wrapper alone does not cover the safe areas.
-    -->
+    <!-- The client-only /app shell needs the same first paint as server-rendered pages. -->
+    <script>
+      const preference = localStorage.getItem("mode-watcher-mode") || "system";
+      const dark = preference === "dark" ||
+        (preference === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.classList.toggle("dark", dark);
+      document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

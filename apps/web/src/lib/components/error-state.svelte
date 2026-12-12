@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { Button } from "#lib/components/ui/button/index.js";
-	import * as Card from "#lib/components/ui/card/index.js";
 	import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
-	import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
 
 	let {
 		status,
@@ -12,7 +10,6 @@
 		backHref = "/app",
 		backLabel = "Back to rooms",
 		onRetry,
-		fullPage = false,
 	}: {
 		status?: number | string;
 		title?: string;
@@ -21,61 +18,28 @@
 		backHref?: string | null;
 		backLabel?: string;
 		onRetry?: () => void;
-		fullPage?: boolean;
 	} = $props();
-
-	const containerClass = $derived(
-		fullPage
-			? "bg-muted/30 flex min-h-svh items-center justify-center p-6"
-			: "mx-auto flex min-h-[50dvh] w-full items-center justify-center p-6",
-	);
 </script>
 
-<div class={containerClass}>
-	<Card.Root class="w-full max-w-lg">
-		<Card.Header class="gap-4">
-			<div class="flex items-center gap-2">
-				<div
-					class="bg-destructive/10 text-destructive flex size-11 items-center justify-center rounded-full"
-					aria-hidden="true"
-				>
-					<CircleAlertIcon class="size-5" />
-				</div>
-				{#if status !== undefined}
-					<p class="text-destructive font-mono text-sm">
-						{status}
-					</p>
-				{/if}
-			</div>
-			<div class="space-y-1.5">
-				<Card.Title class="text-xl">{title}</Card.Title>
-				<Card.Description class="text-pretty">
-					{description}
-				</Card.Description>
-			</div>
-		</Card.Header>
-
-		{#if message}
-			<Card.Content>
-				<p
-					class="border-destructive/20 bg-destructive/5 text-destructive rounded-xl border p-3 text-xs font-mono"
-					role="alert"
-				>
-					{message}
-				</p>
-			</Card.Content>
+<div
+	class="mx-auto flex min-h-[65svh] max-w-lg flex-col items-center justify-center gap-5 p-6 text-center"
+>
+	{#if status !== undefined}
+		<p class="font-heading text-7xl font-bold text-primary italic">{status}</p>
+	{/if}
+	<h1 class="font-heading text-4xl font-bold tracking-tight">
+		{#if status === 404}<span role="alert">{message ?? title}</span>{:else}{title}{/if}
+	</h1>
+	<p class="max-w-sm text-pretty text-muted-foreground">{description}</p>
+	{#if message && status !== 404}
+		<p role="alert" class="text-sm wrap-anywhere text-destructive">{message}</p>
+	{/if}
+	<div class="mt-2 flex flex-wrap justify-center gap-3">
+		{#if onRetry}
+			<Button variant="outline" onclick={onRetry}>Try again</Button>
 		{/if}
-
-		<Card.Footer class={onRetry ? "justify-between gap-3" : "justify-end"}>
-			{#if onRetry}
-				<Button variant="outline" onclick={onRetry}>Try again</Button>
-			{/if}
-			{#if backHref}
-				<Button href={backHref}>
-					<ArrowLeftIcon />
-					{backLabel}
-				</Button>
-			{/if}
-		</Card.Footer>
-	</Card.Root>
+		{#if backHref}
+			<Button href={backHref} class="rounded-full px-5"><ArrowLeftIcon />{backLabel}</Button>
+		{/if}
+	</div>
 </div>

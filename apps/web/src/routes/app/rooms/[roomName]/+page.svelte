@@ -18,16 +18,8 @@
 	import * as Drawer from "#lib/components/ui/drawer/index.js";
 	import { createUuidInAnyContext } from "#lib/context-uuid.js";
 	import { Presence } from "#lib/presence.svelte.js";
-	import {
-		Headphones,
-		ListMusic,
-		MessageCircle,
-		Mic2,
-		Music2,
-		Radio,
-		Users,
-	} from "@lucide/svelte";
-	import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
+	import { AudioLines, ListMusic, MessageCircle, Mic2, Tv, UserPlus } from "@lucide/svelte";
+	import Record from "#lib/components/record.svelte";
 	import SettingsIcon from "@lucide/svelte/icons/settings";
 	import { useAuth } from "@mmailaender/convex-better-auth-svelte/svelte";
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
@@ -53,29 +45,19 @@
 	);
 	const roomData = $derived(room.data ?? data.room);
 	const roomId = $derived(roomData?._id ?? null);
-	const playback = useQuery(api.playback.get, () =>
-		roomId ? { roomId } : "skip",
-	);
-	const messages = useQuery(api.chat.getMessages, () =>
-		roomId ? { room: roomId } : "skip",
-	);
+	const playback = useQuery(api.playback.get, () => (roomId ? { roomId } : "skip"));
+	const messages = useQuery(api.chat.getMessages, () => (roomId ? { room: roomId } : "skip"));
 	const sendMessage = useMutation(api.chat.sendMessage);
-	const updateMemberPermissions = useMutation(
-		api.rooms.updateMemberPermissions,
-	);
+	const updateMemberPermissions = useMutation(api.rooms.updateMemberPermissions);
 
 	const presence = new Presence({
 		roomId: () => roomId,
 		userId: () => data.user?._id ?? null,
 	});
 
-	const onlineUsers = $derived(
-		(presence.current ?? []).filter(({ online }) => online),
-	);
+	const onlineUsers = $derived((presence.current ?? []).filter(({ online }) => online));
 	const overlayMessages = $derived(toChatOverlayMessages(messages.data));
-	const canViewRoomList = $derived(
-		hasCapability(data.user, capabilities.rooms.list),
-	);
+	const canViewRoomList = $derived(hasCapability(data.user, capabilities.rooms.list));
 	const isGuest = $derived(data.user?.isAnonymous === true);
 	const premiumRequired = $derived(
 		isRoomError(room.error, roomErrorCodes.PREMIUM_REQUIRED) ||
@@ -122,10 +104,7 @@
 
 			await refreshAll();
 		} catch (cause) {
-			joinError =
-				cause instanceof Error
-					? cause.message
-					: "Unable to join this room as a guest";
+			joinError = cause instanceof Error ? cause.message : "Unable to join this room as a guest";
 		}
 	}
 
@@ -175,26 +154,25 @@
 		);
 	}
 
-	async function setMemberPermission(
-		permission: RoomMemberPermission,
-		enabled: boolean,
-	) {
+	async function setMemberPermission(permission: RoomMemberPermission, enabled: boolean) {
 		const current = roomData?.memberPermissions;
 		if (!current || !roomId) return;
 		settingsError = null;
 		try {
-			await updateMemberPermissions({ roomId, memberPermissions: { ...current, [permission]: enabled } });
+			await updateMemberPermissions({
+				roomId,
+				memberPermissions: { ...current, [permission]: enabled },
+			});
 		} catch {
-			settingsError = "We couldn’t update room settings. Check that your Premium subscription is active and try again.";
+			settingsError =
+				"We couldn’t update room settings. Check that your Premium subscription is active and try again.";
 			throw new Error(settingsError);
 		}
 	}
 </script>
 
 <svelte:head>
-	<title
-		>{roomData?.name.replaceAll("-", " ") ?? params.roomName} · Partyroom</title
-	>
+	<title>{roomData?.name.replaceAll("-", " ") ?? params.roomName} · Partyroom</title>
 </svelte:head>
 
 {#if joinError}
@@ -207,7 +185,12 @@
 		backHref={canViewRoomList ? "/app" : null}
 	/>
 {:else if premiumRequired}
-	<ErrorState title="Hosting is paused" description="This room’s host needs an active Premium subscription. If this is your room, review your billing settings. Otherwise, ask the host to restore Premium." backLabel={canViewRoomList ? "Settings" : "Partyroom home"} backHref={canViewRoomList ? "/app/settings#billing" : "/"} />
+	<ErrorState
+		title="Hosting is paused"
+		description="This room’s host needs an active Premium subscription. If this is your room, review your billing settings. Otherwise, ask the host to restore Premium."
+		backLabel={canViewRoomList ? "Settings" : "Partyroom home"}
+		backHref={canViewRoomList ? "/app/settings#billing" : "/"}
+	/>
 {:else if roomError}
 	<ErrorState
 		title="Unable to load room"
@@ -227,53 +210,46 @@
 {:else}
 	{@const activeRoomId = roomId}
 	<div
-		class="flex h-[calc(100dvh-4rem)] min-h-144 flex-col bg-[color-mix(in_oklch,var(--muted)_65%,var(--background))] px-6 pb-6 max-[1100px]:px-4 max-[800px]:min-h-136 max-[800px]:px-3 max-[800px]:pb-[max(.75rem,env(safe-area-inset-bottom))] [@media(height<600px)]:h-auto [@media(height<600px)]:min-h-[calc(100dvh-4rem)]"
+		class="mx-auto flex h-[calc(100dvh-4.0625rem)] min-h-[35rem] max-w-[100rem] flex-col px-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:px-7 sm:pb-6"
 	>
 		<Playback.Root roomId={activeRoomId} {overlayMessages}>
 			<header
-				class="flex items-center justify-between gap-4 py-[1.1rem] max-[800px]:gap-2 max-[800px]:py-[.7rem]"
+				class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 py-3 sm:gap-x-4 sm:py-5 min-[801px]:grid-cols-[minmax(0,1fr)_auto_auto]"
 			>
-				<div class="flex min-w-0 flex-1 items-center gap-3 max-[800px]:gap-1">
-					{#if canViewRoomList}
-						<Button
-							href="/app"
-							variant="ghost"
-							size="icon"
-							aria-label="Back to rooms"
-							class="shrink-0"
-						>
-							<ArrowLeftIcon />
-						</Button>
-					{/if}
-					<div class="min-w-0">
-						<p
-							class="mb-[.2rem] text-[.625rem] font-[650] tracking-[.14em] text-muted-foreground uppercase max-[800px]:text-[.55rem]"
-						>
-							Listening room <span
-								class="inline font-normal tracking-normal normal-case min-[800px]:hidden"
-								>· {onlineUsers.length} here</span
-							>
-						</p>
-						<h1
-							class="overflow-hidden font-heading text-[1.1rem] font-[650] tracking-[-.025em] text-ellipsis whitespace-nowrap capitalize max-[800px]:text-[.85rem]"
-							title={roomData?.name}
-						>
-							{roomData?.name.replaceAll("-", " ")}
-						</h1>
-					</div>
+				<h1
+					class="line-clamp-2 font-heading text-lg leading-tight font-bold tracking-tight capitalize sm:text-3xl min-[801px]:truncate"
+					title={roomData?.name}
+				>
+					{roomData?.name.replaceAll("-", " ")}
+				</h1>
+				<div
+					class="col-start-1 flex items-center gap-2 text-xs text-muted-foreground min-[801px]:col-start-2 min-[801px]:text-sm"
+				>
+					<div class="hidden min-[801px]:flex"><RoomMembersPopover members={onlineUsers} /></div>
+					<span>{onlineUsers.length} here</span>
 				</div>
-				<div class="flex min-w-0 items-center gap-3 max-[800px]:gap-1">
-					<div
-						class="mr-2 flex min-w-0 items-center gap-3 whitespace-nowrap text-xs text-muted-foreground max-[800px]:hidden"
-					>
-						<RoomMembersPopover members={onlineUsers} />
-						<span>{onlineUsers.length} here</span>
-					</div>
+				<div
+					class="col-start-2 row-span-2 row-start-1 flex items-center gap-1 sm:gap-3 min-[801px]:col-start-3 min-[801px]:row-span-1 min-[801px]:row-start-1"
+				>
+					<Playback.TvMode>
+						{#snippet children({ active, toggle })}
+							<Button
+								variant="outline"
+								aria-label="TV mode"
+								aria-pressed={active}
+								onclick={toggle}
+								class="rounded-full px-3 sm:px-4"
+								title="TV mode"
+							>
+								<Tv /> <span class="hidden sm:inline">TV mode</span>
+							</Button>
+						{/snippet}
+					</Playback.TvMode>
 					<Playback.Share>
 						{#snippet trigger({ props })}
-							<button {...props} class={buttonVariants({ size: "sm" })}
-								><Users size={16} /> Invite</button
-							>
+							<button {...props} class={buttonVariants({ class: "rounded-full px-3 sm:px-5" })}>
+								<UserPlus class="max-[359px]:hidden" /> Invite
+							</button>
 						{/snippet}
 					</Playback.Share>
 					{#if playback.data?.permissions.updateRoom}
@@ -290,123 +266,80 @@
 			</header>
 
 			<div
-				class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_24rem] gap-4 max-[1100px]:grid-cols-[minmax(0,1fr)_21rem] max-[800px]:grid-cols-1 max-[800px]:grid-rows-[auto_minmax(0,1fr)] max-[800px]:gap-3 [@media(height<600px)]:min-h-128"
+				class="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 min-[801px]:grid-cols-[minmax(0,1fr)_clamp(21rem,30vw,27rem)] min-[801px]:grid-rows-1 min-[801px]:gap-5"
 			>
 				<section
-					class="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[1.25rem] bg-(--stage-background) text-(--stage-foreground) shadow-[0_8px_32px_var(--stage-shadow)] max-[800px]:rounded-[.9rem]"
-					style="
-						--stage-background: color-mix(in oklch, var(--primary) 8%, black);
-						--stage-screen: color-mix(in oklch, var(--primary) 3%, black);
-						--stage-foreground: color-mix(in oklch, var(--primary) 4%, white);
-						--stage-muted: color-mix(in oklch, var(--stage-foreground) 72%, transparent);
-						--stage-subtle: color-mix(in oklch, var(--stage-foreground) 60%, transparent);
-						--stage-accent: color-mix(in oklch, var(--primary) 45%, white);
-						--stage-shadow: color-mix(in oklch, var(--primary) 7%, transparent);
-						--stage-tool-border: color-mix(in oklch, var(--stage-foreground) 12%, transparent);
-						--stage-tool-foreground: color-mix(in oklch, var(--stage-foreground) 88%, transparent);
-						--stage-tool-background: color-mix(in oklch, var(--stage-foreground) 3%, transparent);
-						--stage-tool-hover: color-mix(in oklch, var(--stage-foreground) 9%, transparent);
-						--stage-icon-background: color-mix(in oklch, var(--primary) 12%, transparent);
-						--stage-glow: color-mix(in oklch, var(--primary) 32%, transparent);
-						--stage-empty-icon: color-mix(in oklch, var(--primary) 38%, white);
-					"
+					class="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl bg-[#19131f] text-white"
 					aria-label="Player"
 				>
 					<div
-						class="flex items-center justify-between gap-3 px-5 py-4 max-[800px]:px-3 max-[800px]:py-2"
+						class="flex h-[min(29dvh,54vw)] min-h-0 items-center justify-center [container-type:size] min-[801px]:h-auto min-[801px]:flex-1"
+						class:bg-black={!!playback.data?.current}
 					>
-						<span
-							class="flex items-center gap-2 text-[.625rem] tracking-[.16em] text-(--stage-muted) max-[800px]:text-[.55rem]"
-							><Radio size={15} /> THE STAGE</span
+						<Playback.Player
+							class="w-full rounded-none border-0 shadow-none [&:not(.fixed)]:max-w-[calc(100cqh*16/9)] [&:not(.fixed)]:bg-transparent"
 						>
-						<div
-							class="flex gap-[.4rem] [&_button]:rounded-lg [&_button]:border-(--stage-tool-border) [&_button]:bg-(--stage-tool-background) [&_button]:text-(--stage-tool-foreground) [&_button]:shadow-none [&_button:hover]:bg-(--stage-tool-hover) [&_button:hover]:text-(--stage-tool-foreground) max-[800px]:[&_button]:h-[1.9rem] max-[800px]:[&_button]:px-2 max-[800px]:[&_button]:text-[.65rem]"
-						>
-							<Playback.TvMode />
-						</div>
-					</div>
-					<div
-						class="flex min-h-0 flex-1 items-center justify-center bg-(--stage-screen) [container-type:size] [&_[data-slot=playback-player]:not(.fixed)]:w-full [&_[data-slot=playback-player]:not(.fixed)]:max-w-[calc(100cqh*16/9)] [&_[data-slot=playback-player]:not(.fixed)]:rounded-none [&_[data-slot=playback-player]:not(.fixed)]:border-0 [&_[data-slot=playback-player]:not(.fixed)]:shadow-none max-[800px]:h-[min(24dvh,13rem)] max-[800px]:flex-none min-[640px]:max-[800px]:h-[min(34dvh,22rem)]"
-					>
-						<Playback.Player>
 							{#snippet empty({ hasQueuedMedia })}
 								<div
-									class="flex aspect-video flex-col items-center justify-center bg-[radial-gradient(ellipse_at_center,var(--stage-glow),transparent_70%)] p-4 text-center"
+									class="flex aspect-video w-full flex-col items-center justify-center gap-3 px-2 text-center sm:gap-5"
 								>
-									<div class="mb-5 text-(--stage-empty-icon) max-[800px]:mb-2">
-										<Headphones
-											class="max-[800px]:size-[22px]"
-											size={32}
-											strokeWidth={1.4}
-										/>
+									<div class="relative size-[clamp(2.75rem,24cqh,8rem)] shrink-0">
+										<div class="size-full" class:preparing={hasQueuedMedia}><Record /></div>
+										<svg
+											class="absolute -top-1 -right-[35%] w-[44%] fill-[#ffcf54]"
+											viewBox="0 0 52 52"
+											aria-hidden="true"
+										>
+											<path
+												d="M18 0Q20 18 35 21Q19 22 16 42Q15 24 0 21Q16 20 18 0M43 27Q43 37 52 39Q43 40 42 52Q41 40 33 39Q41 37 43 27"
+											/>
+										</svg>
 									</div>
 									<h2
-										class="font-heading text-[clamp(1rem,2vw,1.8rem)] font-[550] tracking-[-.04em]"
+										class="font-heading text-[clamp(1.05rem,5.3cqw,2.75rem)] leading-tight font-bold tracking-tight"
 									>
 										{hasQueuedMedia
-											? "Your music is on its way."
-											: "Good company. Great music."}
+											? "Preparing your song…"
+											: playback.data?.permissions.addToQueue
+												? "Pick the first song"
+												: "Waiting for the first song"}
 									</h2>
-									<p
-										class="mt-2 max-w-80 text-[.8rem] leading-[1.6] text-(--stage-subtle) max-[800px]:max-w-68 max-[800px]:text-[.65rem]"
-									>
-										{hasQueuedMedia
-											? "The next ready song will start automatically."
-											: "Every room starts with a song. Add one to the queue."}
-									</p>
+									{#if hasQueuedMedia}
+										<p class="text-xs text-[#d7ccdf] sm:text-sm">
+											Playback starts when a song is ready.
+										</p>
+									{/if}
 								</div>
 							{/snippet}
 						</Playback.Player>
 					</div>
-					<div
-						class="flex items-center gap-[.875rem] p-5 max-[800px]:gap-[.6rem] max-[800px]:px-3 max-[800px]:py-[.6rem]"
-					>
-						<div
-							class="grid size-11 shrink-0 place-items-center rounded-[.8rem] bg-(--stage-icon-background) text-(--stage-accent) max-[800px]:size-8 max-[800px]:rounded-lg"
-						>
-							<Music2 size={21} />
-						</div>
-						<div class="min-w-0">
-							<Playback.NowPlaying>
-								{#snippet children({ title, hasQueuedMedia })}
-									<p
-										class="mb-[.2rem] text-[.625rem] font-[650] tracking-[.14em] text-(--stage-subtle) uppercase max-[800px]:text-[.5rem]"
-									>
-										{title ? "Now playing" : "Up next"}
-									</p>
-									<h2
-										class="overflow-hidden font-heading text-base font-[550] tracking-[-.02em] text-ellipsis whitespace-nowrap max-[800px]:text-[.8rem]"
-										title={title ?? undefined}
-									>
-										{title ??
-											(hasQueuedMedia
-												? "Preparing the next song…"
-												: "Your first song goes here")}
+					<Playback.NowPlaying>
+						{#snippet children({ title })}
+							{#if title}
+								<div class="flex items-center gap-3 px-4 py-3 sm:px-6 sm:py-5">
+									<AudioLines class="size-5 shrink-0 text-[#d2a1ff]" />
+									<h2 class="truncate text-sm font-semibold sm:text-base" {title}>
+										{title}
 									</h2>
-								{/snippet}
-							</Playback.NowPlaying>
-						</div>
-					</div>
+								</div>
+							{/if}
+						{/snippet}
+					</Playback.NowPlaying>
 					<Playback.Error class="px-4 pb-3 text-red-300" />
 				</section>
 
 				<RoomTabs.Root bind:value={panelTab} workspace>
 					<RoomTabs.List aria-label="Room activity">
-						<RoomTabs.Trigger value="queue"
-							><ListMusic size={17} /> Queue <Playback.QueueCount
-							/></RoomTabs.Trigger
-						>
-						<RoomTabs.Trigger value="lyrics"
-							><Mic2 size={17} /> Lyrics</RoomTabs.Trigger
-						>
-						<RoomTabs.Trigger value="chat"
-							><MessageCircle size={17} /> Chat</RoomTabs.Trigger
-						>
+						<RoomTabs.Trigger value="queue">
+							<ListMusic size={17} /> Queue <Playback.QueueCount />
+						</RoomTabs.Trigger>
+						<RoomTabs.Trigger value="lyrics"><Mic2 size={17} /> Lyrics</RoomTabs.Trigger>
+						<RoomTabs.Trigger value="chat"><MessageCircle size={17} /> Chat</RoomTabs.Trigger>
 					</RoomTabs.List>
 					<RoomTabs.Content value="queue"><Playback.Queue /></RoomTabs.Content>
-					<RoomTabs.Content value="lyrics"
-						><RoomLyrics active={panelTab === "lyrics"} /></RoomTabs.Content
-					>
+					<RoomTabs.Content value="lyrics">
+						<RoomLyrics active={panelTab === "lyrics"} />
+					</RoomTabs.Content>
 					<RoomTabs.Content value="chat">
 						<RoomChat
 							messages={messages.data ?? []}
@@ -429,22 +362,34 @@
 			<Drawer.Content class="mx-auto max-w-lg">
 				<Drawer.Header>
 					<Drawer.Title>Room settings</Drawer.Title>
-					<Drawer.Description
-						>Choose what visitors can do. Changes save automatically.</Drawer.Description
-					>
+					<Drawer.Description>
+						Choose what visitors can do. Changes save automatically.
+					</Drawer.Description>
 				</Drawer.Header>
 				<div class="overflow-y-auto px-4 pb-4">
-					{#if settingsError}<p class="text-sm text-destructive" role="alert">{settingsError}</p>{/if}
+					{#if settingsError}<p class="text-sm text-destructive" role="alert">
+							{settingsError}
+						</p>{/if}
 					<RoomPermissions
 						permissions={roomData.memberPermissions}
 						onChange={setMemberPermission}
 					/>
 				</div>
-				<Drawer.Footer
-					><Button onclick={() => (settingsOpen = false)}>Done</Button
-					></Drawer.Footer
-				>
+				<Drawer.Footer><Button onclick={() => (settingsOpen = false)}>Done</Button></Drawer.Footer>
 			</Drawer.Content>
 		</Drawer.Root>
 	{/if}
 {/if}
+
+<style>
+	@media (prefers-reduced-motion: no-preference) {
+		.preparing {
+			animation: spin 4s linear infinite;
+		}
+	}
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+</style>

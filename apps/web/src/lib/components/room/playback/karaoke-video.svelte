@@ -167,6 +167,9 @@
 				if (!timing) updateTime();
 			},
 			ended: () => {
+				// Vidstack can emit ended at time zero while restoring a paused room.
+				// Only the current video reaching its end should advance the shared queue.
+				if (!video?.ended) return;
 				stopTracking();
 				onEnded?.();
 			},
