@@ -110,8 +110,9 @@
 			: undefined,
 	);
 	const adjustedTime = $derived(lyricsState?.adjustedTime ?? 0);
-	const activeCue = $derived(lyricsState?.activeCue);
-	const nextCue = $derived(lyricsState?.nextCue);
+	const overlay = $derived(
+		lyricsState?.overlay ?? { status: "hidden" as const, countdown: null },
+	);
 	const appliedSemitones = $derived(playbackSync.appliedSemitones);
 	const transpositionLabel = $derived(appliedSemitones === 0
 		? "Original"
@@ -316,14 +317,11 @@
 
 	<ChatOverlay messages={overlayMessages} />
 
-	{#if activeCue}
-		<KaraokeLyricsOverlay
-			{activeCue}
-			{nextCue}
-			{adjustedTime}
-			wordTiming={lyricsState?.wordTiming ?? false}
-		/>
-	{/if}
+	<KaraokeLyricsOverlay
+		{overlay}
+		{adjustedTime}
+		wordTiming={lyricsState?.wordTiming ?? false}
+	/>
 </media-player>
 
 <style>

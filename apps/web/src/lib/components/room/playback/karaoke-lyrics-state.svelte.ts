@@ -5,7 +5,9 @@ import {
   findKaraokeCue,
   lyricsIntoCues,
   parseLyricObservations,
+  resolveKaraokeOverlay,
   type KaraokeCue,
+  type KaraokeOverlayState,
   type LyricsTrack,
 } from "#lib/karaoke.js";
 
@@ -41,7 +43,9 @@ export class KaraokeLyricsState {
     const sourceKey = $derived.by(() => {
       const songKey = this.options.getSongKey?.() ?? null;
       const track = this.selectedLyrics;
-      return track ? JSON.stringify([songKey, track.id, track.content, track.timing]) : `${songKey}:none`;
+      return track
+        ? JSON.stringify([songKey, track.id, track.content, track.timing])
+        : `${songKey}:none`;
     });
 
     $effect(() => {
@@ -145,15 +149,21 @@ export class KaraokeLyricsState {
     return this.#error;
   }
 
-  readonly #adjustedTime = $derived(
-    this.currentTime - (Number.isFinite(this.lyricsOffsetMs) ? this.lyricsOffsetMs : 0) / 1_000,
+  readonly #offsetSeconds = $derived(
+    (Number.isFinite(this.lyricsOffsetMs) ? this.lyricsOffsetMs : 0) / 1_000,
   );
+  readonly #adjustedTime = $derived(this.currentTime - this.#offsetSeconds);
   readonly #activeCueIndex = $derived(findKaraokeCue(this.#cues, this.#adjustedTime));
   readonly #activeCue = $derived(
     this.#activeCueIndex >= 0 ? this.#cues[this.#activeCueIndex] : undefined,
   );
   readonly #nextCue = $derived(
     this.#activeCueIndex >= 0 ? this.#cues[this.#activeCueIndex + 1] : undefined,
+  );
+  readonly #overlay: KaraokeOverlayState = $derived(
+    resolveKaraokeOverlay(this.#cues, this.#adjustedTime, {
+      timelineStart: -this.#offsetSeconds,
+    }),
   );
 
   get currentTime() {
@@ -174,6 +184,10 @@ export class KaraokeLyricsState {
 
   get nextCue() {
     return this.#nextCue;
+  }
+
+  get overlay() {
+    return this.#overlay;
   }
 
   get wordTiming() {
