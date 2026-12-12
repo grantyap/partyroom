@@ -35,6 +35,30 @@ selected branch. It runs the existing restart harness against a disposable Conve
 database, not production, and retains logs/results for seven days. See
 `scripts/restart-test/README.md` for the scenarios it covers.
 
+## Promoting develop to main
+
+On a push to `develop`, **Fast-forward main** runs after **CI required**
+succeeds. It skips superseded runs, checks that `main` is an ancestor of the
+tested commit, and pushes that exact SHA without force. A rerun at the same
+SHA is harmless. PRs, manual dispatches, and pushes to `main` cannot promote.
+
+Keep these controls in place on GitHub.
+
+- Require **CI required** from GitHub Actions on both branches, enforce it for
+  administrators, require linear history, and block force pushes and deletions.
+- Restrict updates to `refs/heads/main` with a separate branch ruleset.
+  Only deploy keys may bypass the update restriction. GitHub groups all deploy
+  keys together, so keep the promotion key as the only writable deploy key.
+- Restrict the `main-promotion` environment to the branch `develop`. Store the
+  private Ed25519 key in its `MAIN_PROMOTION_KEY` secret and register the public
+  half as a write-enabled deploy key on this repository. The deploy key allows
+  the push to trigger full CI on `main` and the production release workflow.
+
+If promotion fails, inspect the latest `develop` push run and rerun the failed
+job after fixing the cause. If the branches diverge, stop and investigate with
+`git fetch origin` and `git log --left-right --oneline origin/main...origin/develop`.
+Never force-push or merge a promotion PR. Revert a bad release through `develop`.
+
 ## Production releases
 
 `Production release` is disabled until the repository variable
