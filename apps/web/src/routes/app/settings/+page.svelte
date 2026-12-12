@@ -1,4 +1,5 @@
 <script lang="ts">
+  import * as Avatar from "#lib/components/ui/avatar/index.js";
   import { onMount } from "svelte";
   import AnchorHighlight from "#lib/components/anchor-highlight.svelte";
   import PremiumPanel from "#lib/components/premium-panel.svelte";
@@ -6,7 +7,7 @@
   let { data }: PageProps = $props();
   const sections = [
     { id: "account", label: "Account" },
-    { id: "email", label: "Email verification" },
+    { id: "email", label: "Email" },
     { id: "billing", label: "Billing" },
   ];
   let active = $state("account");
@@ -20,7 +21,7 @@
         active = sections[sections.length - 1].id;
         return;
       }
-      const threshold = window.matchMedia("(min-width: 768px)").matches ? 48 : navigation.getBoundingClientRect().bottom + 24;
+      const threshold = window.matchMedia("(min-width: 768px)").matches ? 100 : navigation.getBoundingClientRect().bottom + 24;
       active = sections.findLast(({ id }) => {
         const element = content?.querySelector(`#${id}`);
         return element && element.getBoundingClientRect().top <= threshold;
@@ -51,27 +52,36 @@
 
 <svelte:head><title>Settings · Partyroom</title></svelte:head>
 
-<div class="mx-auto w-full max-w-6xl px-4 py-8 sm:px-8 sm:py-12">
-  <header class="mb-8 space-y-2">
-    <a href="/app" class="text-sm text-muted-foreground underline underline-offset-4">Back to Rooms</a>
-    <h1 class="pt-3 font-heading text-3xl font-semibold">Settings</h1>
-  </header>
-  <div class="grid items-start gap-8 md:grid-cols-[12rem_1fr] md:gap-12">
-    <nav bind:this={navigation} aria-label="Settings sections" class="sticky top-0 z-10 border-b bg-background py-3 md:top-8 md:border-b-0 md:border-r md:py-0 md:pr-6">
-      <ul class="flex flex-wrap md:flex-col">
+<div class="mx-auto max-w-5xl px-5 py-9 sm:px-8 sm:py-14">
+  <h1 class="mb-6 font-heading text-4xl font-bold tracking-[-.045em] sm:mb-10 sm:text-5xl">Settings</h1>
+  <div class="grid items-start gap-6 md:grid-cols-[12rem_minmax(0,1fr)] md:gap-10">
+    <nav bind:this={navigation} aria-label="Settings sections" class="sticky top-16 z-10 border-b bg-background py-2 md:top-24 md:border-b-0 md:py-0">
+      <ul class="flex flex-wrap gap-1 md:flex-col">
         {#each sections as section}
-          <li class={section.id === "account" ? "w-full" : ""}>
-            <a href={`#${section.id}`} onclick={() => active = section.id} aria-current={active === section.id ? "location" : undefined} class={`block rounded-lg px-3 py-2 text-sm transition-colors hover:bg-muted ${section.id === "account" ? "font-semibold" : "md:pl-6"} ${active === section.id ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground"}`}>{section.label}</a>
+          <li>
+            <a href={`#${section.id}`} onclick={() => active = section.id}
+              aria-current={active === section.id ? "location" : undefined}
+              class="block rounded-lg px-2 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=location]:bg-accent aria-[current=location]:text-primary sm:px-3">
+              {section.label}
+            </a>
           </li>
         {/each}
       </ul>
     </nav>
-    <div bind:this={content} class="min-w-0">
-      <AnchorHighlight id="account" class="scroll-mt-32 md:scroll-mt-8">
+    <div bind:this={content} class="min-w-0 rounded-2xl border bg-card px-5 py-2 sm:px-8">
+      <AnchorHighlight id="account" class="scroll-mt-36 md:scroll-mt-24">
         <section aria-labelledby="account-heading">
-          <header class="space-y-2 border-b pb-6">
-            <h2 id="account-heading" class="text-xl font-semibold">Account</h2>
-            <p class="text-sm text-muted-foreground">{data.user?.name}</p>
+          <header class="flex items-center gap-4 border-b py-6">
+            {#if data.user}
+              <Avatar.Root userId={data.user._id} class="size-12">
+                {#if data.user.image}<Avatar.Image src={data.user.image} alt="" />{/if}
+                <Avatar.Fallback class="text-lg font-semibold">{data.user.name?.slice(0,1).toUpperCase() || "P"}</Avatar.Fallback>
+              </Avatar.Root>
+            {/if}
+            <div class="min-w-0">
+              <h2 id="account-heading" class="text-sm text-muted-foreground">Account</h2>
+              <p class="text-lg font-semibold tracking-tight wrap-anywhere">{data.user?.name}</p>
+            </div>
           </header>
           <PremiumPanel settingsPage />
         </section>

@@ -132,7 +132,7 @@ test.describe("Room flow", () => {
     await signUpAndCreateRoom(page, "retry");
 
     await expect(page.getByText("1 here", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("Good company. Great music.")).toBeVisible();
+    await expect(page.getByText("Pick the first song")).toBeVisible();
 
     await queueSong(
       page,
@@ -143,8 +143,8 @@ test.describe("Room flow", () => {
     await expect(queuePanel.getByText("Video is private or unavailable")).toBeVisible();
     await expect(queuePanel.getByRole("button", { name: /Retry/i })).toBeVisible();
     // Failed-only queue should not pretend music is still on its way.
-    await expect(page.getByText("Good company. Great music.")).toBeVisible();
-    await expect(page.getByText("Your music is on its way.")).toHaveCount(0);
+    await expect(page.getByText("Pick the first song")).toBeVisible();
+    await expect(page.getByText("Preparing your song…")).toHaveCount(0);
 
     await queuePanel.getByRole("button", { name: /Retry/i }).click();
 
@@ -175,6 +175,18 @@ test.describe("Room flow", () => {
     await expect(lyricsPanel.getByText("Partyroom")).toBeVisible();
     await expect(lyricsPanel.getByText("sing")).toBeVisible();
 
+    // Both lyric lines should clear the playback controls on a narrow phone.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator("media-player").hover();
+    const controls = page.locator("media-controls-group");
+    await expect(controls).toBeVisible();
+    const lastLine = page.locator("[data-karaoke-overlay-state] p").last();
+    await expect(lastLine).toBeVisible();
+    const lineBottom = await lastLine.evaluate((line) => line.getBoundingClientRect().bottom);
+    expect(lineBottom).toBeLessThanOrEqual(
+      await controls.evaluate((bar) => bar.getBoundingClientRect().top),
+    );
+
     expect(errors).toEqual([]);
   });
 
@@ -186,7 +198,7 @@ test.describe("Room flow", () => {
 
     const holdName = `slow-${currentRunId}`;
     await queueSong(page, songUrl("slow-1", { title: "Slow Processing Song", hold: holdName }));
-    await expect(page.getByText("Your music is on its way.")).toBeVisible();
+    await expect(page.getByText("Preparing your song…")).toBeVisible();
     await expect(
       page.getByRole("button", { name: "View processing progress for Slow Processing Song" }),
     ).toContainText("%");
@@ -219,6 +231,7 @@ test.describe("Room flow", () => {
     // Allow the reorder Convex mutation to commit before reloading (UI updated optimistically).
     await page.waitForTimeout(750);
     await page.reload();
+    await expect(playerRegion.getByRole("heading", { name: "Song Beta" })).toBeVisible();
     await expect(queueItems).toHaveCount(3);
     await expect(queueItems.nth(0)).toContainText("Slow Processing Song");
     await expect(queueItems.nth(1)).toContainText("Song Delta");
@@ -527,6 +540,7 @@ test.describe("Room flow", () => {
   test("renders a clean 404 error state for a non-existent room", async ({ page }) => {
     await signUpAndCreateRoom(page, "missing");
     await page.goto(`/app/rooms/non-existent-room-${currentRunId}`);
+    await expect(page.getByRole("button", { name: "Appearance" })).toHaveCount(1);
     await expect(page.getByText("404", { exact: true })).toBeVisible();
     await expect(page.getByRole("alert")).toHaveText("Not Found");
     await expect(page.getByRole("link", { name: /Back to rooms/i })).toBeVisible();

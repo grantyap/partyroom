@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { page } from "$app/state";
 	import { Button } from "#lib/components/ui/button/index.js";
-	import * as Card from "#lib/components/ui/card/index.js";
 	import * as Field from "#lib/components/ui/field/index.js";
 	import * as Form from "#lib/components/ui/form/index.js";
 	import { Input } from "#lib/components/ui/input/index.js";
@@ -22,9 +21,7 @@
 	// svelte-ignore state_referenced_locally
 	const { form: formData, errors, message, enhance } = form;
 
-	const errorMessages = $derived(
-		[$message ?? undefined, $errors._errors].filter((v) => !!v),
-	);
+	const errorMessages = $derived([$message ?? undefined, $errors._errors].filter((v) => !!v));
 
 	const loginURL = $derived.by(() => {
 		const to = page.url.searchParams.get("to") || "";
@@ -33,103 +30,89 @@
 </script>
 
 <div class={cn("flex flex-col gap-6", className)} {...restProps}>
-	<Card.Root>
-		<Card.Header class="text-center">
-			<Card.Title class="text-xl">Create your account</Card.Title>
-			<Card.Description
-				>Enter your email below to create your account</Card.Description
-			>
-		</Card.Header>
-		<Card.Content>
-			<form method="POST" use:enhance>
-				<Field.Group>
-					<Form.Field {form} name="fullName">
+	<form method="POST" use:enhance>
+		<Field.Group class="gap-5">
+			<Form.Field {form} name="fullName">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Full Name</Form.Label>
+						<Input
+							{...props}
+							type="text"
+							placeholder="Your name"
+							required
+							autocomplete="name"
+							bind:value={$formData.fullName}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+			<Form.Field {form} name="email">
+				<Form.Control>
+					{#snippet children({ props })}
+						<Form.Label>Email</Form.Label>
+						<Input
+							{...props}
+							type="email"
+							placeholder="you@example.com"
+							required
+							autocomplete="email"
+							bind:value={$formData.email}
+						/>
+					{/snippet}
+				</Form.Control>
+				<Form.FieldErrors />
+			</Form.Field>
+			<Field.Field>
+				<Field.Field class="grid gap-5 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
+					<Form.Field {form} name="password">
 						<Form.Control>
 							{#snippet children({ props })}
-								<Form.Label>Full Name</Form.Label>
+								<Form.Label>Password</Form.Label>
 								<Input
 									{...props}
-									type="text"
-									placeholder="John Doe"
+									type="password"
 									required
-									autocomplete="name"
-									bind:value={$formData.fullName}
+									autocomplete="new-password"
+									bind:value={$formData.password}
 								/>
 							{/snippet}
 						</Form.Control>
 						<Form.FieldErrors />
 					</Form.Field>
-					<Form.Field {form} name="email">
+					<Form.Field {form} name="confirmPassword">
 						<Form.Control>
 							{#snippet children({ props })}
-								<Form.Label>Email</Form.Label>
+								<Form.Label>Confirm Password</Form.Label>
 								<Input
 									{...props}
-									type="email"
-									placeholder="m@example.com"
+									type="password"
 									required
-									autocomplete="email"
-									bind:value={$formData.email}
+									autocomplete="new-password"
+									bind:value={$formData.confirmPassword}
 								/>
 							{/snippet}
 						</Form.Control>
 						<Form.FieldErrors />
 					</Form.Field>
-					<Field.Field>
-						<Field.Field class="grid grid-cols-2 gap-4">
-							<Form.Field {form} name="password">
-								<Form.Control>
-									{#snippet children({ props })}
-										<Form.Label>Password</Form.Label>
-										<Input
-											{...props}
-											type="password"
-											required
-											autocomplete="new-password"
-											bind:value={$formData.password}
-										/>
-									{/snippet}
-								</Form.Control>
-								<Form.FieldErrors />
-							</Form.Field>
-							<Form.Field {form} name="confirmPassword">
-								<Form.Control>
-									{#snippet children({ props })}
-										<Form.Label>Confirm Password</Form.Label>
-										<Input
-											{...props}
-											type="password"
-											required
-											autocomplete="new-password"
-											bind:value={$formData.confirmPassword}
-										/>
-									{/snippet}
-								</Form.Control>
-								<Form.FieldErrors />
-							</Form.Field>
-						</Field.Field>
-					</Field.Field>
-					<Field.Field>
-						{#if errorMessages.length > 0}
-							<ul>
-								{#each errorMessages as error}
-									<li class="text-sm text-destructive">
-										{error}
-									</li>
-								{/each}
-							</ul>
-						{/if}
-						<Button type="submit">Create Account</Button>
-						<Field.Description class="text-center">
-							Already have an account? <a href={loginURL}>Sign in</a>
-						</Field.Description>
-					</Field.Field>
-				</Field.Group>
-			</form>
-		</Card.Content>
-	</Card.Root>
-	<Field.Description class="px-6 text-center">
-		By clicking continue, you agree to our <a href="#/">Terms of Service</a>
-		and <a href="#/">Privacy Policy</a>.
-	</Field.Description>
+				</Field.Field>
+			</Field.Field>
+			<Field.Field>
+				{#if errorMessages.length > 0}
+					<ul role="alert">
+						{#each errorMessages as error}
+							<li class="text-sm text-destructive">
+								{error}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				<Button type="submit" class="h-12 rounded-full">Create account</Button>
+				<Field.Description class="mt-2 text-center [&>a]:font-semibold [&>a]:text-primary">
+					Already have an account? <a href={loginURL}>Log in</a>
+				</Field.Description>
+			</Field.Field>
+		</Field.Group>
+	</form>
 </div>

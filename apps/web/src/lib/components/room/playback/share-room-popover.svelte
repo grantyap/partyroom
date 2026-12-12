@@ -101,7 +101,7 @@ element so it can open the popover and remain accessible.
 			Share
 		</Popover.Trigger>
 	{/if}
-	<Popover.Content align="end" class="w-80 gap-3 rounded-xl p-4">
+	<Popover.Content align="end" class="w-[min(20rem,calc(100vw-1.5rem))] gap-3 rounded-xl p-4">
 		<Popover.Header class="gap-1 text-center">
 			<Popover.Title>Share this room</Popover.Title>
 			<Popover.Description>

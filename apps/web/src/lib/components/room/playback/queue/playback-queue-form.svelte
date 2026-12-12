@@ -135,7 +135,7 @@ custom queue layout. It renders nothing when the current user cannot add songs.
 					<Combobox.Input
 						aria-label="Search YouTube or paste a video URL"
 						aria-controls={open ? listId : undefined}
-						placeholder="Search YouTube or paste a link"
+						placeholder="Search or paste a link"
 						autocomplete="off"
 						oninput={onInput}
 						onclick={() => (showResults = true)}
@@ -147,7 +147,7 @@ custom queue layout. It renders nothing when the current user cannot add songs.
 						}}
 					>
 						{#snippet child({ props })}
-							<Input {...props} class="pl-9" />
+							<Input {...props} class="h-11 pl-9" />
 						{/snippet}
 					</Combobox.Input>
 				</div>

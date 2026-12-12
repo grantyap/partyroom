@@ -55,7 +55,7 @@
 		width: max-content;
 		max-width: 80%;
 		animation: fly var(--duration) linear forwards;
-		color: var(--member-color);
+		color: color-mix(in oklch, var(--member-color) 68%, white);
 		font-size: clamp(1rem, 2.2vw, 2rem);
 		font-weight: 700;
 		text-shadow:

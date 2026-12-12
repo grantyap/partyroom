@@ -4,6 +4,7 @@
 		createSvelteAuthClient,
 		type AuthClient,
 	} from "@mmailaender/convex-better-auth-svelte/svelte";
+	import { ModeWatcher } from "mode-watcher";
 	import "../app.css";
 	import type { LayoutProps } from "./$types";
 
@@ -15,4 +16,5 @@
 	});
 </script>
 
+<ModeWatcher disableHeadScriptInjection />
 {@render children()}

@@ -64,7 +64,7 @@
 		<LoaderCircle class="animate-spin" aria-hidden="true" />
 		<span class="tabular-nums">{overallProgress}%</span>
 	</Popover.Trigger>
-	<Popover.Content align="end" class="w-80 gap-3 rounded-xl p-3 sm:w-96">
+	<Popover.Content align="end" class="w-80 max-w-[calc(100vw-1.5rem)] gap-3 rounded-xl p-3 sm:w-96">
 		<Popover.Header class="gap-1">
 			<div class="flex items-start justify-between gap-3">
 				<div class="min-w-0">

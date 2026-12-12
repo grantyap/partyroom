@@ -1,5 +1,6 @@
 <script lang="ts">
-	import partyroomLogo from "#lib/assets/icons/Partyroom logo.svg";
+	import AppearanceMenu from "./appearance-menu.svelte";
+	import Wordmark from "./wordmark.svelte";
 	import { authClient } from "#lib/auth-client.js";
 	import {
 		capabilities,
@@ -164,39 +165,26 @@
 	}
 </script>
 
-<header
-	class="bg-background/95 supports-backdrop-filter:bg-background/80 sticky top-0 z-40 border-b backdrop-blur"
->
-	<div
-		class="mx-auto flex h-16 w-full max-w-384 items-center justify-between gap-4 px-4 sm:px-6"
-	>
-		<div class="flex min-w-0 items-center gap-5">
-			<a
-				href={canViewRoomList ? "/app" : "/"}
-				class="flex shrink-0 items-center gap-2 font-medium text-foreground transition-opacity hover:opacity-75"
-				aria-label={canViewRoomList ? "Partyroom rooms" : "Partyroom home"}
-			>
-				<img class="size-8 rounded-lg" src={partyroomLogo} alt="" />
-				<span class="text-xl font-semibold tracking-tight">Partyroom</span>
-			</a>
-
+<header class="sticky top-0 z-40 border-b bg-background">
+	<div class="mx-auto flex h-16 max-w-[100rem] items-center justify-between gap-2 px-4 sm:px-7">
+		<div class="flex items-center gap-8">
+			<Wordmark rooms={canViewRoomList} />
 			{#if canViewRoomList}
-				<nav
-					class="hidden items-center gap-1 sm:flex"
-					aria-label="App navigation"
-				>
-					<a
-						href="/app"
-						class="text-muted-foreground hover:bg-muted hover:text-foreground rounded-3xl px-3 py-2 text-sm font-medium transition-colors"
-					>
-						Rooms
-					</a>
+				<nav class="hidden items-center gap-6 text-sm font-medium sm:flex" aria-label="App navigation">
+					{#each [{ href: "/app", label: "Rooms" }, { href: "/app/settings", label: "Settings" }] as link}
+						<a
+							href={link.href}
+							aria-current={currentUrl.pathname === link.href ? "page" : undefined}
+							class="grid h-16 place-items-center border-b-2 border-transparent text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-primary"
+						>{link.label}</a>
+					{/each}
 				</nav>
 			{/if}
 		</div>
 
-		{#if user}
-			<div class="flex items-center gap-1 sm:gap-2">
+		<div class="flex min-w-0 items-center gap-1 sm:gap-2">
+			<AppearanceMenu />
+			{#if user}
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger
 						class="hover:bg-muted focus-visible:ring-ring/50 flex min-w-0 items-center gap-2 rounded-3xl p-1.5 pe-2 transition-colors outline-none focus-visible:ring-3"
@@ -211,7 +199,7 @@
 							</Avatar.Fallback>
 						</Avatar.Root>
 						<span
-							class="hidden max-w-40 truncate text-sm font-medium sm:inline"
+							class="hidden max-w-40 truncate text-sm font-medium md:inline"
 						>
 							{displayName}
 						</span>
@@ -223,7 +211,7 @@
 						{/if}
 						<ChevronDownIcon class="text-muted-foreground size-4" />
 					</DropdownMenu.Trigger>
-					<DropdownMenu.Content align="end">
+					<DropdownMenu.Content align="end" class="min-w-60 rounded-xl bg-popover">
 						<DropdownMenu.Label class="max-w-64">
 							<p class="truncate font-medium text-foreground">{displayName}</p>
 							{#if isGuest}
@@ -232,7 +220,7 @@
 									joined rooms.
 								</p>
 							{:else}
-								<p class="truncate text-xs">{user.email || "Signed in"}</p>
+								<p class="truncate text-xs text-muted-foreground">{user.email || "Signed in"}</p>
 							{/if}
 						</DropdownMenu.Label>
 						{#if canSetUserName}
@@ -316,13 +304,11 @@
 						</form>
 					</Drawer.Content>
 				</Drawer.Root>
-			</div>
-		{:else}
-			<div class="flex items-center gap-1 sm:gap-2">
+			{:else}
 				<Button href={signInHref} variant="ghost" size="sm">Log in</Button>
-				<Button href={signUpHref} size="sm">Create account</Button>
-			</div>
-		{/if}
+				<Button href={signUpHref} class="hidden sm:inline-flex" size="sm">Create account</Button>
+			{/if}
+		</div>
 	</div>
 </header>
 

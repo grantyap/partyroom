@@ -26,7 +26,7 @@
 
 {#if overlay.status !== "hidden"}
 	<div
-		class="pointer-events-none absolute inset-0 flex flex-col justify-end bg-linear-to-t from-black/80 via-black/25 to-transparent px-4 pb-12 text-center sm:px-8 sm:pb-14"
+		class="pointer-events-none absolute inset-0 flex flex-col justify-end bg-linear-to-t from-black/80 via-black/25 to-transparent px-4 pb-16 text-center sm:px-8"
 		aria-hidden="true"
 		data-karaoke-overlay-state={overlay.status}
 		transition:fade={{ duration: motionDuration(220) }}
@@ -65,7 +65,7 @@
 		/>
 		{#if overlay.secondaryCue}
 			<p
-				class="mt-1 text-sm font-semibold text-white/55 drop-shadow-md sm:mt-2 sm:text-xl"
+				class="mt-1 text-sm font-semibold text-white/75 drop-shadow-md sm:mt-2 sm:text-xl"
 			>
 				{overlay.secondaryCue.words.map((word) => word.text).join(" ")}
 			</p>
