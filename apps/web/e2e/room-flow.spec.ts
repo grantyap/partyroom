@@ -483,6 +483,7 @@ test.describe("Room flow", () => {
         guestPage.getByText("The host is choosing the music for this room."),
       ).toBeVisible();
       await expect(guestPage.getByLabel("Video URL")).toHaveCount(0);
+      await expect(guestPage.getByRole("button", { name: "Search YouTube" })).toHaveCount(0);
 
       const controlSwitch = page.getByRole("switch", { name: "Control playback" });
       await expect(controlSwitch).toHaveAttribute("aria-checked", "false");
@@ -530,5 +531,33 @@ test.describe("Room flow", () => {
     await expect(page.getByText("404", { exact: true })).toBeVisible();
     await expect(page.getByRole("alert")).toHaveText("Not Found");
     await expect(page.getByRole("link", { name: /Back to rooms/i })).toBeVisible();
+  });
+
+  test("searches YouTube and queues multiple picks without pasting a link", async ({ page }) => {
+    await page.route("https://i.ytimg.com/**", (route) => route.fulfill({ status: 204 }));
+    await signUpAndCreateRoom(page, "youtube");
+    await page.getByRole("button", { name: "Search YouTube" }).click();
+    const dialog = page.getByRole("dialog", { name: "Search YouTube" });
+    const search = dialog.getByLabel("Song or artist");
+    await search.fill("no matches");
+    await search.press("Enter");
+    await expect(dialog.getByText(/No videos found/)).toBeVisible();
+
+    await search.fill("party band");
+    await dialog.getByRole("button", { name: "Search" }).click();
+    const first = dialog.getByRole("button", { name: "Add Track a by Party Band to queue" });
+    await expect(first).toContainText("Party Band");
+    await expect(first).toContainText("3:45");
+    await first.click();
+    await expect(dialog.getByRole("button", { name: "Added Track a" })).toBeDisabled();
+    await dialog.getByRole("button", { name: "Add Track b by Party Band to queue" }).click();
+    await expect(dialog.getByRole("button", { name: "Added Track b" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+
+    // Either pick can finish processing first and move from the queue to the player.
+    const picks = page.getByRole("region", { name: "Player" }).getByRole("heading")
+      .or(page.getByRole("tabpanel", { name: /Queue/ }).getByRole("listitem"));
+    await expect(picks.filter({ hasText: "YouTube partyroom-a" })).toBeVisible();
+    await expect(picks.filter({ hasText: "YouTube partyroom-b" })).toBeVisible();
   });
 });

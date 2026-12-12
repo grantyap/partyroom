@@ -15,14 +15,16 @@ custom queue layout. It renders nothing when the current user cannot add songs.
 -->
 <script lang="ts">
 	import { Button } from "#lib/components/ui/button/index.js";
+	import * as Dialog from "#lib/components/ui/dialog/index.js";
 	import { Input } from "#lib/components/ui/input/index.js";
 	import { cn } from "#lib/utils.js";
-	import { Plus } from "@lucide/svelte";
+	import { Plus, Search } from "@lucide/svelte";
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
 	import { formatRoomError } from "@partyroom/backend/convex/roomErrors";
 	import { useAction } from "convex-svelte";
 	import type { HTMLAttributes } from "svelte/elements";
 	import { usePlayback } from "../context.svelte";
+	import YouTubeSearch from "./youtube-search.svelte";
 
 	let {
 		class: className,
@@ -57,6 +59,19 @@ custom queue layout. It renders nothing when the current user cannot add songs.
 
 {#if playbackContext.playback?.permissions.addToQueue}
 	<div data-slot="playback-queue-form" class={cn(className)} {...restProps}>
+		<Dialog.Root>
+			<Dialog.Trigger disabled={submitting}>
+				{#snippet child({ props })}
+					<Button {...props} variant="outline" class="mb-2 w-full">
+						<Search aria-hidden="true" />
+						Search YouTube
+					</Button>
+				{/snippet}
+			</Dialog.Trigger>
+			<Dialog.Content class="flex max-h-[90dvh] flex-col gap-4 p-4 sm:max-w-xl sm:p-6">
+				<YouTubeSearch />
+			</Dialog.Content>
+		</Dialog.Root>
 		<form class="flex gap-2" onsubmit={addSong}>
 			<Input
 				type="url"
