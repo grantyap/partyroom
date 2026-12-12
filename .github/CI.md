@@ -37,27 +37,31 @@ database, not production, and retains logs/results for seven days. See
 
 ## Promoting develop to main
 
-On a push to `develop`, **Fast-forward main** runs after **CI required**
-succeeds. It skips superseded runs, checks that `main` is an ancestor of the
-tested commit, and pushes that exact SHA without force. A rerun at the same
-SHA is harmless. PRs, manual dispatches, and pushes to `main` cannot promote.
+Open a pull request from `develop` into `main` whenever you are ready to
+promote tested changes, and merge it with **Create a merge commit**. Using a
+merge commit on `main` preserves `develop`'s exact commit SHAs as the second
+parent, so future `develop` -> `main` PRs diff cleanly from the previous
+release without rebasing or back-merging `develop`.
 
 Keep these controls in place on GitHub.
 
-- Require **CI required** from GitHub Actions on both branches, enforce it for
-  administrators, require linear history, and block force pushes and deletions.
-- Restrict updates to `refs/heads/main` with a separate branch ruleset.
-  Only deploy keys may bypass the update restriction. GitHub groups all deploy
-  keys together, so keep the promotion key as the only writable deploy key.
-- Restrict the `main-promotion` environment to the branch `develop`. Store the
-  private Ed25519 key in its `MAIN_PROMOTION_KEY` secret and register the public
-  half as a write-enabled deploy key on this repository. The deploy key allows
-  the push to trigger full CI on `main` and the production release workflow.
+- Enable **Rebase and merge** and **Create a merge commit** at the repository
+  level (keep squash merges disabled).
+- On `develop`: require **CI required** from GitHub Actions with up-to-date
+  branches (`strict: true`), enforce for administrators, require linear history
+  (which enforces **Rebase and merge** only for feature PRs), and block force
+  pushes and deletions.
+- On `main`: require **CI required** from GitHub Actions with `strict: false`
+  (so previous release merge commits on `main` do not mark `develop` out of
+  date), enforce for administrators, allow merge commits, and block force
+  pushes and deletions.
+- Add a branch ruleset on `refs/heads/main` requiring pull requests with
+  `allowed_merge_methods: ["merge"]` so `develop` -> `main` promotions always
+  use a merge commit and never rewrite SHAs with a rebase merge.
 
-If promotion fails, inspect the latest `develop` push run and rerun the failed
-job after fixing the cause. If the branches diverge, stop and investigate with
-`git fetch origin` and `git log --left-right --oneline origin/main...origin/develop`.
-Never force-push or merge a promotion PR. Revert a bad release through `develop`.
+Full push CI runs on `main` after each promotion merge and gates production
+deployment. Revert a bad release through `develop`, then promote `develop` ->
+`main`.
 
 ## Production releases
 
