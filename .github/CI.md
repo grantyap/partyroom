@@ -37,27 +37,39 @@ database, not production, and retains logs/results for seven days. See
 
 ## Promoting develop to main
 
-On a push to `develop`, **Fast-forward main** runs after **CI required**
-succeeds. It skips superseded runs, checks that `main` is an ancestor of the
-tested commit, and pushes that exact SHA without force. A rerun at the same
-SHA is harmless. PRs, manual dispatches, and pushes to `main` cannot promote.
+On a push to `develop`, `Promote develop to main` opens or updates a bot-authored
+PR (`develop` -> `main`) listing the commits ahead of `main`. No code reaches
+`main` automatically.
+
+When `grantyap` approves that PR, **Fast-forward main** verifies that `develop`
+has not moved past the reviewed commit (`review.commit_id`), that `main` is
+still an ancestor of that commit, and that **CI required** passed on that exact
+SHA. It then pushes that exact SHA to `refs/heads/main` without force; GitHub
+marks the promotion PR as merged automatically with no rewritten commit SHAs.
 
 Keep these controls in place on GitHub.
 
 - Require **CI required** from GitHub Actions on both branches, enforce it for
   administrators, require linear history, and block force pushes and deletions.
 - Restrict updates to `refs/heads/main` with a separate branch ruleset.
-  Only deploy keys may bypass the update restriction. GitHub groups all deploy
-  keys together, so keep the promotion key as the only writable deploy key.
-- Restrict the `main-promotion` environment to the branch `develop`. Store the
-  private Ed25519 key in its `MAIN_PROMOTION_KEY` secret and register the public
-  half as a write-enabled deploy key on this repository. The deploy key allows
-  the push to trigger full CI on `main` and the production release workflow.
+  Only deploy keys may bypass the update restriction so nobody can merge the
+  promotion PR with GitHub's rebase button and diverge the branches. GitHub
+  groups all deploy keys together, so keep the promotion key as the only
+  writable deploy key.
+- Enable **Allow GitHub Actions to create and approve pull requests** while
+  keeping default workflow permissions read-only, so `github-actions[bot]` can
+  open and update the promotion PR and `grantyap` can approve it.
+- Restrict the `main-promotion` environment to the branch `main` (where
+  `pull_request_review` workflows execute). Store the private Ed25519 key in
+  its `MAIN_PROMOTION_KEY` secret and register the public half as a
+  write-enabled deploy key on this repository. The deploy key allows the push
+  to trigger full CI on `main` and the production release workflow.
 
-If promotion fails, inspect the latest `develop` push run and rerun the failed
-job after fixing the cause. If the branches diverge, stop and investigate with
-`git fetch origin` and `git log --left-right --oneline origin/main...origin/develop`.
-Never force-push or merge a promotion PR. Revert a bad release through `develop`.
+If promotion fails, check the PR comment or workflow run, wait for **CI
+required** (or refresh if `develop` moved), and approve again. If the branches
+diverge, stop and investigate with `git fetch origin` and
+`git log --left-right --oneline origin/main...origin/develop`. Never force-push
+or manually merge a promotion PR. Revert a bad release through `develop`.
 
 ## Production releases
 
