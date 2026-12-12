@@ -43,7 +43,15 @@ test("the room preview works on a narrow phone without an account", async ({ pag
   await expect(page.locator("[data-lyric-word=complete]")).toHaveCount(6);
   await page.getByRole("button", { name: "Queue an encore" }).click();
   await expect(page.getByText("One More Summer")).toBeVisible();
-  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Play One More Summer" }).click();
+  await page.getByRole("tab", { name: "Lyrics" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("Save me one more summer night");
+  await page.getByRole("button", { name: "Next song" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("We light up the city tonight");
+  await page.getByRole("button", { name: "Pause lyric preview" }).click();
+  await page.getByRole("slider", { name: "Song position" }).press("End");
+  await expect(page.locator("[data-lyric-word=complete]")).toHaveCount(6);
+  await page.getByRole("tab", { name: "Chat" }).click();
   await page.getByLabel("Preview chat message").fill("I'll sing!");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("I'll sing!")).toBeVisible();
