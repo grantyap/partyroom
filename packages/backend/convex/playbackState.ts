@@ -682,6 +682,7 @@ export function transitionPlayback(
                 addedBy: item.addedBy,
                 createdAt: item.createdAt,
                 kind: "failed",
+                title: item.title,
                 message: event.message,
               },
         now,
@@ -716,6 +717,7 @@ export function transitionPlayback(
               addedBy: item.addedBy,
               createdAt: item.createdAt,
               kind: "processing",
+              title: item.title,
             }
           : item;
       const resetQueueItem = (item: QueueItem): QueueItem =>
@@ -726,6 +728,7 @@ export function transitionPlayback(
               addedBy: item.addedBy,
               createdAt: item.createdAt,
               kind: "processing",
+              title: item.title,
             }
           : item;
       let nextState: PlaybackState;

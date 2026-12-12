@@ -65,7 +65,7 @@ async function resumePlayback(page: Page) {
 }
 
 async function queueSong(page: Page, url: string) {
-  const input = page.getByLabel("Video URL");
+  const input = page.getByRole("combobox", { name: /Search YouTube/ });
   await input.fill(url);
   await page.getByRole("button", { name: "Add song" }).click();
   await expect(input).toHaveValue("");
@@ -482,8 +482,7 @@ test.describe("Room flow", () => {
       await expect(
         guestPage.getByText("The host is choosing the music for this room."),
       ).toBeVisible();
-      await expect(guestPage.getByLabel("Video URL")).toHaveCount(0);
-      await expect(guestPage.getByRole("button", { name: "Search YouTube" })).toHaveCount(0);
+      await expect(guestPage.getByRole("combobox", { name: /Search YouTube/ })).toHaveCount(0);
 
       const controlSwitch = page.getByRole("switch", { name: "Control playback" });
       await expect(controlSwitch).toHaveAttribute("aria-checked", "false");
@@ -533,31 +532,51 @@ test.describe("Room flow", () => {
     await expect(page.getByRole("link", { name: /Back to rooms/i })).toBeVisible();
   });
 
-  test("searches YouTube and queues multiple picks without pasting a link", async ({ page }) => {
+  test("combines YouTube search and direct links and shows picks before resolution", async ({ page }) => {
     await page.route("https://i.ytimg.com/**", (route) => route.fulfill({ status: 204 }));
     await signUpAndCreateRoom(page, "youtube");
-    await page.getByRole("button", { name: "Search YouTube" }).click();
-    const dialog = page.getByRole("dialog", { name: "Search YouTube" });
-    const search = dialog.getByLabel("Song or artist");
-    await search.fill("no matches");
-    await search.press("Enter");
-    await expect(dialog.getByText(/No videos found/)).toBeVisible();
+    const input = page.getByRole("combobox", { name: /Search YouTube/ });
+    const results = page.getByRole("listbox", { name: "YouTube results" });
+    const hold = `resolve-${currentRunId}`;
+    await setWorkerHold("resolve", hold);
+    try {
+      await input.fill("no matches");
+      await expect(results.getByText(/No videos found/)).toBeVisible();
+      await input.fill("party band");
+      const first = results.getByRole("option", { name: /Track a by Party Band/ });
+      await expect(first).toContainText("3:45");
+      await input.press("Escape");
+      await expect(results).toBeHidden();
+      await input.click();
+      await first.click();
+      await expect(input).toHaveValue("");
+      await expect(results).toBeHidden();
+      const queue = page.getByRole("tabpanel", { name: /Queue/ });
+      await expect(queue.getByRole("button", { name: "Reorder Track a" })).toBeVisible();
 
-    await search.fill("party band");
-    await dialog.getByRole("button", { name: "Search" }).click();
-    const first = dialog.getByRole("button", { name: "Add Track a by Party Band to queue" });
-    await expect(first).toContainText("Party Band");
-    await expect(first).toContainText("3:45");
-    await first.click();
-    await expect(dialog.getByRole("button", { name: "Added Track a" })).toBeDisabled();
-    await dialog.getByRole("button", { name: "Add Track b by Party Band to queue" }).click();
-    await expect(dialog.getByRole("button", { name: "Added Track b" })).toBeDisabled();
-    await page.keyboard.press("Escape");
+      await input.fill("party band");
+      await expect(first).toBeVisible();
+      await input.press("End");
+      await input.press("Enter");
+      await expect(input).toHaveValue("");
+      await expect(queue.getByRole("button", { name: "Reorder Track b" })).toBeVisible();
+      await page.reload();
+      await expect(queue.getByRole("button", { name: "Reorder Track a" })).toBeVisible();
+      await expect(queue.getByRole("button", { name: "Reorder Track b" })).toBeVisible();
 
-    // Either pick can finish processing first and move from the queue to the player.
-    const picks = page.getByRole("region", { name: "Player" }).getByRole("heading")
-      .or(page.getByRole("tabpanel", { name: /Queue/ }).getByRole("listitem"));
-    await expect(picks.filter({ hasText: "YouTube partyroom-a" })).toBeVisible();
-    await expect(picks.filter({ hasText: "YouTube partyroom-b" })).toBeVisible();
+      await input.fill("party band");
+      await expect(first).toBeVisible();
+      await input.fill(songUrl("link", { title: "Direct Link" }));
+      await expect(results).toBeHidden();
+      await input.press("Enter");
+      await expect(input).toHaveValue("");
+      await expect(queue.getByRole("listitem")).toHaveCount(3);
+    } finally {
+      await releaseWorkerHold(hold);
+    }
+    // The fake worker derives these titles from the actual URLs it receives.
+    for (const title of ["YouTube partyroom-a", "YouTube partyroom-b", "Direct Link"]) {
+      await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
+    }
   });
 });
