@@ -6,6 +6,7 @@ import {
   parseJamsDocument,
   parseKaraokeJams,
   parseLyricObservations,
+  resolveKaraokeOverlay,
 } from "./karaoke";
 
 const jamsDocument = (annotations: unknown[]) => ({
@@ -222,5 +223,181 @@ describe("karaoke timing", () => {
     expect(karaokeWordProgress(word, 3)).toBe(0);
     expect(karaokeWordProgress(word, 5)).toBe(0.5);
     expect(karaokeWordProgress(word, 7)).toBe(1);
+  });
+
+  test("keeps upcoming lyrics onscreen across short gaps and short intros", () => {
+    const cues = lyricsIntoCues(
+      [
+        { time: 2, duration: 2, value: "Line one" },
+        { time: 6, duration: 2, value: "Line two" },
+        { time: 11, duration: 2, value: "Line three" },
+      ],
+      "line",
+    );
+
+    // Short intro (2s <= 6s): show line one immediately without countdown.
+    expect(resolveKaraokeOverlay(cues, 0)).toEqual({
+      status: "upcoming",
+      primaryCue: cues[0],
+      secondaryCue: cues[1],
+      countdown: null,
+    });
+
+    // Active line one shows line two underneath (gap 2s <= 6s).
+    expect(resolveKaraokeOverlay(cues, 2.5)).toEqual({
+      status: "active",
+      primaryCue: cues[0],
+      secondaryCue: cues[1],
+      countdown: null,
+    });
+
+    // Short gap (2s <= 6s) promotes line two to primary and previews line three.
+    expect(resolveKaraokeOverlay(cues, 4.5)).toEqual({
+      status: "upcoming",
+      primaryCue: cues[1],
+      secondaryCue: cues[2],
+      countdown: null,
+    });
+
+    // Exact 6s boundary is still treated as a short gap.
+    const boundaryCues = lyricsIntoCues(
+      [
+        { time: 0, duration: 2, value: "Start" },
+        { time: 8, duration: 2, value: "Exact boundary" },
+      ],
+      "line",
+    );
+    expect(resolveKaraokeOverlay(boundaryCues, 5)).toEqual({
+      status: "upcoming",
+      primaryCue: boundaryCues[1],
+      secondaryCue: undefined,
+      countdown: null,
+    });
+  });
+
+  test("hides lyrics during long breaks and shows a 4-step countdown before the next line", () => {
+    const cues = lyricsIntoCues(
+      [
+        { time: 12, duration: 3, value: "Verse one" },
+        { time: 30, duration: 3, value: "Chorus line one" },
+        { time: 34, duration: 3, value: "Chorus line two" },
+      ],
+      "line",
+    );
+
+    // Long intro (12s > 6s): hidden until 4s before first line.
+    expect(resolveKaraokeOverlay(cues, 0)).toEqual({ status: "hidden", countdown: null });
+    expect(resolveKaraokeOverlay(cues, 7.9)).toEqual({ status: "hidden", countdown: null });
+
+    // Intro countdown steps 4 -> 3 -> 2 -> 1; hides secondary cue because an 15s break follows cue 0.
+    expect(resolveKaraokeOverlay(cues, 8)).toEqual({
+      status: "countdown",
+      primaryCue: cues[0],
+      secondaryCue: undefined,
+      countdown: { remainingSeconds: 4, totalSeconds: 4, steps: 4, activeSteps: 4 },
+    });
+    expect(resolveKaraokeOverlay(cues, 9.5).countdown?.activeSteps).toBe(3);
+    expect(resolveKaraokeOverlay(cues, 10.5).countdown?.activeSteps).toBe(2);
+    expect(resolveKaraokeOverlay(cues, 11.5).countdown?.activeSteps).toBe(1);
+
+    // Active line right before a long break omits the far-away next line.
+    expect(resolveKaraokeOverlay(cues, 13)).toEqual({
+      status: "active",
+      primaryCue: cues[0],
+      secondaryCue: undefined,
+      countdown: null,
+    });
+
+    // Brief 0.5s linger after line ends before fading out for the instrumental break.
+    expect(resolveKaraokeOverlay(cues, 15.25)).toEqual({
+      status: "active",
+      primaryCue: cues[0],
+      secondaryCue: undefined,
+      countdown: null,
+    });
+    expect(resolveKaraokeOverlay(cues, 15.5)).toEqual({ status: "hidden", countdown: null });
+    expect(resolveKaraokeOverlay(cues, 25.9)).toEqual({ status: "hidden", countdown: null });
+
+    // Lead-in before chorus shows countdown + primary + secondary (chorus lines are 1s apart).
+    expect(resolveKaraokeOverlay(cues, 26)).toEqual({
+      status: "countdown",
+      primaryCue: cues[1],
+      secondaryCue: cues[2],
+      countdown: { remainingSeconds: 4, totalSeconds: 4, steps: 4, activeSteps: 4 },
+    });
+    expect(resolveKaraokeOverlay(cues, 29.1)).toEqual({
+      status: "countdown",
+      primaryCue: cues[1],
+      secondaryCue: cues[2],
+      countdown: {
+        remainingSeconds: expect.closeTo(0.9, 5),
+        totalSeconds: 4,
+        steps: 4,
+        activeSteps: 1,
+      },
+    });
+
+    // Transitions cleanly into active chorus line one at t = 30.
+    expect(resolveKaraokeOverlay(cues, 30)).toEqual({
+      status: "active",
+      primaryCue: cues[1],
+      secondaryCue: cues[2],
+      countdown: null,
+    });
+
+    // Outro lingers 0.5s then hides.
+    expect(resolveKaraokeOverlay(cues, 37.3)).toEqual({
+      status: "active",
+      primaryCue: cues[2],
+      secondaryCue: undefined,
+      countdown: null,
+    });
+    expect(resolveKaraokeOverlay(cues, 37.5)).toEqual({ status: "hidden", countdown: null });
+  });
+
+  test("handles empty cues, non-finite times, negative offset-adjusted intro, and overlapping cues", () => {
+    expect(resolveKaraokeOverlay([], 5)).toEqual({ status: "hidden", countdown: null });
+    const cues = lyricsIntoCues(
+      [
+        { time: 2, duration: 2, value: "First" },
+        { time: 15, duration: 2, value: "Second" },
+      ],
+      "line",
+    );
+    expect(resolveKaraokeOverlay(cues, Number.NaN)).toEqual({ status: "hidden", countdown: null });
+
+    // Positive +8s offset shifts timelineStart to -8 (cue 0 at 2s plays at 10s -> long intro).
+    expect(resolveKaraokeOverlay(cues, -6, { timelineStart: -8 })).toEqual({
+      status: "hidden",
+      countdown: null,
+    });
+    expect(resolveKaraokeOverlay(cues, -1, { timelineStart: -8 })).toMatchObject({
+      status: "countdown",
+      primaryCue: cues[0],
+      countdown: { activeSteps: 3 },
+    });
+
+    // Negative -10s offset shifts timelineStart to +10 (cue at 12s plays at 2s -> short intro).
+    const shiftedCues = lyricsIntoCues([{ time: 12, duration: 2, value: "Early" }], "line");
+    expect(resolveKaraokeOverlay(shiftedCues, 10, { timelineStart: 10 })).toEqual({
+      status: "upcoming",
+      primaryCue: shiftedCues[0],
+      secondaryCue: undefined,
+      countdown: null,
+    });
+
+    // Overlapping earlier cue that ends later than a nested cue determines the break start.
+    const overlapping = [
+      { start: 0, end: 10, words: [{ time: 0, duration: 10, text: "Outer" }] },
+      { start: 2, end: 5, words: [{ time: 2, duration: 3, text: "Inner" }] },
+      { start: 20, end: 22, words: [{ time: 20, duration: 2, text: "Later" }] },
+    ];
+    expect(resolveKaraokeOverlay(overlapping, 10.2)).toEqual({
+      status: "active",
+      primaryCue: overlapping[0],
+      secondaryCue: undefined,
+      countdown: null,
+    });
+    expect(resolveKaraokeOverlay(overlapping, 11)).toEqual({ status: "hidden", countdown: null });
   });
 });

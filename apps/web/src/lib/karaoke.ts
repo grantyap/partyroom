@@ -403,9 +403,7 @@ export function parseLyricObservations(value: unknown): LyricObservation[] {
   const direct = directLyricsSchema.safeParse(value);
   const raw = direct.success ? direct.data : extractRawJamsLyricsData(value);
   if (raw.length === 0) return [];
-  return displayLyricObservationsSchema
-    .parse(raw)
-    .sort((left, right) => left.time - right.time);
+  return displayLyricObservationsSchema.parse(raw).sort((left, right) => left.time - right.time);
 }
 
 const endsSentence = (text: string) => /[.!?…]["')\]]?$/.test(text);
@@ -510,6 +508,201 @@ export function findKaraokeCue(cues: KaraokeCue[], currentTime: number): number 
     if (index < rightMost && cue.end <= cues[rightMost].start) break;
   }
   return -1;
+}
+
+export const DEFAULT_LONG_BREAK_SECONDS = 6;
+export const DEFAULT_COUNTDOWN_LEAD_IN_SECONDS = 4;
+export const DEFAULT_END_LINGER_SECONDS = 0.5;
+export const DEFAULT_COUNTDOWN_STEPS = 4;
+
+export type KaraokeOverlayOptions = {
+  longBreakSeconds?: number;
+  countdownLeadInSeconds?: number;
+  endLingerSeconds?: number;
+  countdownSteps?: number;
+  /** Start of the media timeline in the same offset-adjusted coordinate space as `currentTime` (defaults to `0`). */
+  timelineStart?: number;
+};
+
+export type KaraokeCountdown = {
+  remainingSeconds: number;
+  totalSeconds: number;
+  steps: number;
+  activeSteps: number;
+};
+
+export type KaraokeOverlayState =
+  | {
+      status: "hidden";
+      primaryCue?: undefined;
+      secondaryCue?: undefined;
+      countdown: null;
+    }
+  | {
+      status: "active" | "upcoming";
+      primaryCue: KaraokeCue;
+      secondaryCue?: KaraokeCue;
+      countdown: null;
+    }
+  | {
+      status: "countdown";
+      primaryCue: KaraokeCue;
+      secondaryCue?: KaraokeCue;
+      countdown: KaraokeCountdown;
+    };
+
+function secondaryCueFor(
+  cues: KaraokeCue[],
+  index: number,
+  longBreakSeconds: number,
+): KaraokeCue | undefined {
+  const current = cues[index];
+  const next = cues[index + 1];
+  if (!current || !next) return undefined;
+  return next.start - current.end <= longBreakSeconds ? next : undefined;
+}
+
+function findNextCueIndex(cues: KaraokeCue[], currentTime: number): number {
+  let low = 0;
+  let high = cues.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (cues[mid].start <= currentTime) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  return low;
+}
+
+function findLatestEndedCue(cues: KaraokeCue[], beforeIndex: number): KaraokeCue | undefined {
+  if (beforeIndex <= 0) return undefined;
+  let latest = cues[beforeIndex - 1];
+  for (let index = beforeIndex - 2; index >= 0; index -= 1) {
+    if (cues[index].end > latest.end) {
+      latest = cues[index];
+    }
+  }
+  return latest;
+}
+
+function createCountdown(
+  remainingSeconds: number,
+  totalSeconds: number,
+  steps: number,
+): KaraokeCountdown {
+  const stepDuration = totalSeconds / steps;
+  const activeSteps = Math.min(steps, Math.max(1, Math.ceil(remainingSeconds / stepDuration)));
+  return {
+    remainingSeconds,
+    totalSeconds,
+    steps,
+    activeSteps,
+  };
+}
+
+export function resolveKaraokeOverlay(
+  cues: KaraokeCue[],
+  currentTime: number,
+  options: KaraokeOverlayOptions = {},
+): KaraokeOverlayState {
+  if (cues.length === 0 || !Number.isFinite(currentTime)) {
+    return { status: "hidden", countdown: null };
+  }
+
+  const longBreakSeconds = Math.max(0, options.longBreakSeconds ?? DEFAULT_LONG_BREAK_SECONDS);
+  const countdownLeadInSeconds = Math.max(
+    0,
+    options.countdownLeadInSeconds ?? DEFAULT_COUNTDOWN_LEAD_IN_SECONDS,
+  );
+  const endLingerSeconds = Math.max(0, options.endLingerSeconds ?? DEFAULT_END_LINGER_SECONDS);
+  const countdownSteps = Math.max(1, Math.round(options.countdownSteps ?? DEFAULT_COUNTDOWN_STEPS));
+
+  const activeIndex = findKaraokeCue(cues, currentTime);
+  if (activeIndex >= 0) {
+    return {
+      status: "active",
+      primaryCue: cues[activeIndex],
+      secondaryCue: secondaryCueFor(cues, activeIndex, longBreakSeconds),
+      countdown: null,
+    };
+  }
+
+  const nextIndex = findNextCueIndex(cues, currentTime);
+  const nextCue = cues[nextIndex];
+  const prevCue = findLatestEndedCue(cues, nextIndex);
+
+  if (!prevCue && nextCue) {
+    const timelineStart = Number.isFinite(options.timelineStart) ? options.timelineStart! : 0;
+    const timeUntilNext = nextCue.start - currentTime;
+    const introGap = Math.max(nextCue.start - timelineStart, timeUntilNext);
+    if (introGap > longBreakSeconds) {
+      if (countdownLeadInSeconds > 0 && timeUntilNext <= countdownLeadInSeconds) {
+        return {
+          status: "countdown",
+          primaryCue: nextCue,
+          secondaryCue: secondaryCueFor(cues, nextIndex, longBreakSeconds),
+          countdown: createCountdown(timeUntilNext, countdownLeadInSeconds, countdownSteps),
+        };
+      }
+      return { status: "hidden", countdown: null };
+    }
+    return {
+      status: "upcoming",
+      primaryCue: nextCue,
+      secondaryCue: secondaryCueFor(cues, nextIndex, longBreakSeconds),
+      countdown: null,
+    };
+  }
+
+  if (prevCue && !nextCue) {
+    const timeSincePrevEnd = currentTime - prevCue.end;
+    if (timeSincePrevEnd >= 0 && timeSincePrevEnd < endLingerSeconds) {
+      return {
+        status: "active",
+        primaryCue: prevCue,
+        secondaryCue: undefined,
+        countdown: null,
+      };
+    }
+    return { status: "hidden", countdown: null };
+  }
+
+  if (prevCue && nextCue) {
+    const gapDuration = nextCue.start - prevCue.end;
+    const timeUntilNext = nextCue.start - currentTime;
+    const timeSincePrevEnd = currentTime - prevCue.end;
+
+    if (gapDuration <= longBreakSeconds) {
+      return {
+        status: "upcoming",
+        primaryCue: nextCue,
+        secondaryCue: secondaryCueFor(cues, nextIndex, longBreakSeconds),
+        countdown: null,
+      };
+    }
+
+    if (countdownLeadInSeconds > 0 && timeUntilNext <= countdownLeadInSeconds) {
+      return {
+        status: "countdown",
+        primaryCue: nextCue,
+        secondaryCue: secondaryCueFor(cues, nextIndex, longBreakSeconds),
+        countdown: createCountdown(timeUntilNext, countdownLeadInSeconds, countdownSteps),
+      };
+    }
+
+    if (timeSincePrevEnd >= 0 && timeSincePrevEnd < endLingerSeconds) {
+      return {
+        status: "active",
+        primaryCue: prevCue,
+        secondaryCue: undefined,
+        countdown: null,
+      };
+    }
+  }
+
+  return { status: "hidden", countdown: null };
 }
 
 export function karaokeWordProgress(word: KaraokeWord, currentTime: number): number {
