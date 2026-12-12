@@ -58,6 +58,10 @@ async function fetchSourceUrl(attemptToken: string) {
 }
 
 function parseSource(url: URL) {
+  if (url.origin === "https://www.youtube.com" && url.pathname === "/watch") {
+    const id = url.searchParams.get("v");
+    if (id) return { id, title: `YouTube ${id}`, duration: 15, fail: false, retrySucceeds: false, hold: null };
+  }
   const id = url.searchParams.get("id") ?? url.pathname.replace(/^\/+/, "") ?? "sample";
   const title = url.searchParams.get("title") ?? `Song ${id}`;
   const duration = Number(url.searchParams.get("duration") ?? 15);
@@ -303,9 +307,24 @@ for (const worker of workers) worker.start();
 const server = Bun.serve({
   port: controlPort,
   hostname: "127.0.0.1",
-  fetch(request) {
+  async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return Response.json({ ok: true });
+    if (url.pathname === "/youtubei/v1/search" && request.method === "POST") {
+      const { query } = await request.json() as { query: string };
+      const contents = query === "party band" ? ["a", "b"].map((suffix) => ({
+        videoRenderer: {
+          videoId: `partyroom-${suffix}`,
+          title: { runs: [{ text: `Track ${suffix}` }] },
+          ownerText: { runs: [{ text: "Party Band" }] },
+          lengthText: { simpleText: "3:45" },
+        },
+      })) : [];
+      const sectionListRenderer = { contents: [{ itemSectionRenderer: { contents } }] };
+      return Response.json({
+        contents: { twoColumnSearchResultsRenderer: { primaryContents: { sectionListRenderer } } },
+      });
+    }
     if (url.pathname === "/api/search") return Response.json([]);
     if (request.method === "POST" && url.pathname.startsWith("/wake/")) {
       const queue = url.pathname.slice("/wake/".length);

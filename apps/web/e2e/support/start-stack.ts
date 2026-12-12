@@ -289,6 +289,7 @@ async function main() {
         `ACTIVITY_WORKER_TOKEN=${workerToken}`,
         `ACTIVITY_WORKER_WAKE_URLS=${wakeUrls}`,
         `WORKER_SIGNING_SECRET=${workerSigningSecret}`,
+        `YOUTUBE_ORIGIN=http://127.0.0.1:${workerControlPort}`,
         `LRCLIB_ORIGIN=http://127.0.0.1:${workerControlPort}`,
       ].join("\n") + "\n",
     });

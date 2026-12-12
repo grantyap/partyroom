@@ -160,7 +160,7 @@ layout. It handles playback, the empty state, skipping, and TV mode. Add an
 					<p class="mt-1 text-sm text-zinc-400">
 						{hasQueuedMedia
 							? "A ready song will start automatically."
-							: "Paste a video URL in the queue panel."}
+							: "Search YouTube or paste a video link in the queue panel."}
 					</p>
 				</div>
 			</div>

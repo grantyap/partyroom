@@ -38,6 +38,7 @@ import type * as media_pipeline from "../media/pipeline.js";
 import type * as media_progress_model from "../media/progress/model.js";
 import type * as media_urls from "../media/urls.js";
 import type * as media_validators from "../media/validators.js";
+import type * as media_youtube from "../media/youtube.js";
 import type * as migration_drain from "../migration/drain.js";
 import type * as migration_workflowRouting from "../migration/workflowRouting.js";
 import type * as migration_workflowStateRedesign from "../migration/workflowStateRedesign.js";
@@ -88,6 +89,7 @@ declare const fullApi: ApiFromModules<{
   "media/progress/model": typeof media_progress_model;
   "media/urls": typeof media_urls;
   "media/validators": typeof media_validators;
+  "media/youtube": typeof media_youtube;
   "migration/drain": typeof migration_drain;
   "migration/workflowRouting": typeof migration_workflowRouting;
   "migration/workflowStateRedesign": typeof migration_workflowStateRedesign;
