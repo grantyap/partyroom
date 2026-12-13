@@ -26,6 +26,71 @@ a GPU overlay; include `--project-name COOLIFY_APPLICATION_UUID` before
 alone does not clean up existing projects. Inspect and stop confirmed old stacks
 without deleting their data volumes.
 
+## Live vocals
+
+For a deployment with the bundled LiveKit server, append `--livekit` to the
+container check above. The check includes the single healthy LiveKit instance
+in the active project. The [Compose settings](../README.md#production-and-coolify)
+separate signaling from media. A healthy signaling endpoint alone cannot prove
+that a guest can hear a singer.
+
+### Choose the media route
+
+A public [Cloudflare Tunnel hostname](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/)
+can carry [WebSocket signaling](https://developers.cloudflare.com/network/websockets/)
+through Traefik to port 7880. Verify the matching hostname and proxy route before
+adding a new one. The browser also needs a working path to the media address
+that LiveKit advertises. Pick one of the following routes.
+
+- **Direct forwarding.** If the router has inbound public IPv4 connectivity,
+  forward UDP 7882 and TCP 7881 to the same ports on the Docker host. Set
+  `LIVEKIT_NODE_IP` to the public address and `LIVEKIT_MEDIA_BIND_IP` to the
+  host's reserved LAN address. Test from the LAN as well as outside it. This
+  route exposes the home public IP to participants and may require NAT loopback.
+- **VPS forwarding.** If the ISP uses carrier-grade NAT or the home IP should
+  stay private, choose a nearby VPS with a public IPv4 address and a suitable
+  transfer allowance. Connect the Docker host out to the VPS using
+  [WireGuard](https://www.wireguard.com/quickstart/#nat-and-firewall-traversal-persistence).
+  Set `LIVEKIT_NODE_IP` to the VPS public address and `LIVEKIT_MEDIA_BIND_IP`
+  to the Docker host's WireGuard address. Bring up that interface before Compose.
+  Use a stateful [TCP/UDP proxy](https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html)
+  on the VPS for UDP 7882 and TCP 7881, targeting those same ports over WireGuard.
+  Restrict forwarding to these services. Verify replies return through the VPS.
+  This adds a network hop in each direction. Measure latency with actual singers.
+
+If access from restrictive networks is required, also plan a reachable
+[TURN/TLS fallback](https://docs.livekit.io/transport/self-hosting/deployment/).
+The bundled configuration provides direct UDP and TCP media only.
+
+### Verify the rollout
+
+1. Join a room from two devices, one on cellular and one on Wi-Fi. Use headphones.
+   Verify both join muted and can enable sound without granting mic access.
+2. Unmute one device. Verify the other hears audio and sees the singer. Check
+   the browser's WebRTC statistics for a selected candidate pair and increasing
+   inbound audio bytes. Record the candidate address, transport and round-trip
+   time. Repeat from the other device.
+3. Enable delay or reverb, mute, then change visitor microphone permission.
+   Verify the listener hears the effect, mute releases capture and both devices
+   rejoin muted with the new permissions. Confirm visitors can still hear the host.
+4. Check LiveKit startup logs for a UDP receive-buffer warning and verify
+   packet loss under realistic concurrency before changing host-wide settings.
+
+### Large HTTP uploads
+
+Cloudflare's [upload limit](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/)
+applies per proxied HTTP request. WebRTC vocals and media downloads are separate.
+Worker artifact uploads already use the internal Convex origin.
+
+For a public upload endpoint that needs larger requests, use resumable chunks
+or a dedicated **DNS-only** hostname pointing directly at the VPS. Terminate
+HTTPS there and proxy the designated upload route over WireGuard. Preserve the
+application's authentication and size limits. Use a valid origin certificate,
+restrict what the VPS can reach and confirm the application accepts the new
+hostname. Test with an authenticated upload larger than the proxy limit, then
+verify the stored size and checksum. Switching only the origin behind a
+Cloudflare-proxied record leaves Cloudflare's request limit in effect.
+
 ## Authenticated room creation
 
 In the Codex computer-use REPL, with a signed-in Partyroom tab:
