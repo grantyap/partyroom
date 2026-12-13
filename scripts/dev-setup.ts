@@ -61,6 +61,7 @@ const workerSettings = readFileSync(resolve(root, ".env"), "utf8").match(
   /^(ACTIVITY_WORKER_TOKEN|WORKER_SIGNING_SECRET)=.*$/gm,
 );
 if (workerSettings?.length !== 2) throw new Error("Missing worker secrets in root .env");
+const liveAudioSettings = env.match(/^LIVEKIT_(URL|API_KEY|API_SECRET)=.*$/gm) ?? [];
 const billingSettings =
   env.match(/^STRIPE_(SECRET_KEY|WEBHOOK_SECRET|PREMIUM_PRICE_ID)=.+$/gm) ?? [];
 const emailSettings =
@@ -104,7 +105,7 @@ run(
   "bunx",
   ["convex", "env", "set", "--force"],
   backend,
-  `${[...settings, ...workerSettings, ...billingSettings, ...emailSettings].join("\n")}\n`,
+  `${[...settings, ...workerSettings, ...liveAudioSettings, ...billingSettings, ...emailSettings].join("\n")}\n`,
 );
 if (wakeUrlValue) {
   run("bunx", ["convex", "env", "set", "ACTIVITY_WORKER_WAKE_URLS", wakeUrlValue], backend);
