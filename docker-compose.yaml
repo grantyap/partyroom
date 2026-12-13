@@ -1,6 +1,39 @@
 name: partyroom
 
 services:
+  # Enable with --profile livekit. Only signaling goes through the HTTP proxy.
+  livekit:
+    image: livekit/livekit-server:v1.14.0
+    profiles: [livekit]
+    restart: unless-stopped
+    expose:
+      - "7880"
+    ports:
+      - "${LIVEKIT_MEDIA_BIND_IP:-127.0.0.1}:7881:7881/tcp"
+      - "${LIVEKIT_MEDIA_BIND_IP:-127.0.0.1}:7882:7882/udp"
+    environment:
+      NODE_IP: ${LIVEKIT_NODE_IP:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        : "$${NODE_IP:?Set LIVEKIT_NODE_IP to the public media IP}"
+        : "$${LIVEKIT_API_KEY:?Missing LiveKit key}"
+        if [ "$${#LIVEKIT_API_SECRET}" -lt 32 ]; then
+          echo "Set LIVEKIT_API_SECRET to a strong secret of at least 32 characters" >&2
+          exit 1
+        fi
+        export LIVEKIT_KEYS="$${LIVEKIT_API_KEY}: $${LIVEKIT_API_SECRET}"
+        exec /livekit-server --udp-port 7882
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:7880/"]
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+      start_interval: 2s
+      retries: 5
+
   web:
     build:
       context: .
@@ -95,6 +128,9 @@ services:
       MIGRATION_TARGET: production
       SITE_URL: ${ORIGIN:?}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       STRIPE_PREMIUM_PRICE_ID: ${STRIPE_PREMIUM_PRICE_ID:-}

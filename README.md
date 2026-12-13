@@ -246,43 +246,59 @@ Client-side transposition uses AudioWorklet, which requires a secure browser con
 Use `localhost` on the development machine, or trusted HTTPS when testing from other
 devices. Plain HTTP on a LAN IP address cannot transpose; native playback still works.
 
-### Live vocals (optional)
+### Live vocals
 
-Room audio uses LiveKit for WebRTC and Convex for room access. If the three
-LiveKit function settings are empty, the room works with no mic controls.
-To try it locally, run a separate loopback-only LiveKit development server.
+The development stack starts LiveKit on loopback in every accelerator mode.
+Use a current Docker Compose with [`!override` support](https://docs.docker.com/reference/compose-file/merge/).
+If upgrading, stop any standalone LiveKit container and rerun `bun run dev:setup`
+with the current mode. Leaving the three LiveKit values empty in
+`packages/backend/.env.local` selects the built-in development server.
+Other devices need HTTPS and their own reachable `wss://` endpoint. Set all
+three local overrides together when using a different server. Keep the
+development server and its public test credentials off the LAN.
+
+Everyone joins muted. **Unmute** publishes the processed voice and **Mute**
+releases the input. **Vocals** controls outgoing gain, delay and reverb, plus
+local volume for each singer. Use headphones to prevent feedback. **Room settings
+→ Use microphone** switches between open and host-only mics and reconnects
+everyone muted. Live vocals can arrive late relative to the local backing track.
+There is no automated network delay compensation.
+
+With the development server running, use
+`E2E_LIVEKIT=1 bun run test:e2e -g "streams the mic"` to test two Chromium
+sessions with simulated input and an isolated Convex backend. To run only
+LiveKit for this test on a machine without a running development stack, use
+the following commands from the repository root.
 
 ```bash
-docker run --rm -p 127.0.0.1:7880:7880 -p 127.0.0.1:7881:7881 \
-  -p 127.0.0.1:7882:7882/udp livekit/livekit-server:v1.14.0 \
-  --dev --bind 0.0.0.0 --node-ip 127.0.0.1 --udp-port 7882
+docker compose --env-file .env.example -p vocals-test -f docker-compose.yaml -f docker-compose.dev.yaml up -d --wait livekit
+E2E_LIVEKIT=1 bun run test:e2e -g "streams the mic"
+docker compose --env-file .env.example -p vocals-test -f docker-compose.yaml -f docker-compose.dev.yaml down
 ```
 
-Set these development values in `packages/backend/.env.local` and rerun
-`bun run dev:setup` with the current accelerator mode.
+#### Production and Coolify
 
-```dotenv
-LIVEKIT_URL=ws://127.0.0.1:7880
-LIVEKIT_API_KEY=devkey
-LIVEKIT_API_SECRET=secret
-```
+Live vocals are opt-in. To run the bundled server, enable the `livekit` profile
+with `--profile livekit` before `build` and `up` in Coolify's existing Compose
+commands. Preserve the project name and accelerator overlay. Route a signaling
+hostname to the `livekit` service on internal HTTP port 7880 with WebSocket
+support. Configure the following runtime values in Coolify.
 
-For other devices use HTTPS and a client-reachable `wss://` LiveKit endpoint.
-Configure real credentials only in the Convex function environment. Never expose
-the dev server or put the API secret in web environment variables. Self-hosting
-also requires [WebRTC media connectivity](https://docs.livekit.io/transport/self-hosting/ports-firewall/)
-and a TURN fallback for restrictive networks.
+| Setting | Value |
+| --- | --- |
+| `LIVEKIT_URL` | Browser-facing signaling URL, for example `wss://rtc.example.com` |
+| `LIVEKIT_API_KEY` | Unique key generated with `openssl rand -hex 16` |
+| `LIVEKIT_API_SECRET` | Separate secret generated with `openssl rand -hex 32` |
+| `LIVEKIT_NODE_IP` | Public IPv4 address browsers use for media |
+| `LIVEKIT_MEDIA_BIND_IP` | Docker host address receiving media, for example the LAN or WireGuard IP. Defaults to loopback |
 
-Everyone joins muted. **Unmute** starts capture and publishes only the processed
-voice. **Mute** releases the input. **Vocals** controls your outgoing gain, delay
-and reverb, plus local volume for each singer. Wear headphones to prevent feedback.
-**Room settings → Use microphone** switches between open and host-only mics and
-reconnects everyone muted. The backing track stays local and live vocals can
-arrive late relative to it. There is no automated network delay compensation.
-
-With the local LiveKit server running, test two Chromium sessions and simulated
-mic input against an isolated Convex backend with
-`E2E_LIVEKIT=1 bun run test:e2e -g "streams the mic"`.
+Forward UDP 7882 and TCP 7881 to the same ports on the bind address. See
+[LiveKit's firewall guide](https://docs.livekit.io/transport/self-hosting/ports-firewall/).
+The deployment job installs the URL and credentials in Convex. Keep the secret
+out of the web build. To use an external LiveKit deployment, omit the profile
+and set only the URL and credentials. To disable live vocals, remove the profile,
+clear all three connection settings and redeploy. Stop any old LiveKit instance
+after clients have disconnected.
 
 ### Local Stripe and Resend webhooks
 
