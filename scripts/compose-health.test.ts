@@ -245,6 +245,7 @@ test("merged Mac Compose configuration resolves cleanly with only containerized 
     "backend",
     "backend-deploy",
     "dashboard",
+    "livekit",
     "media-worker",
     "queue-release",
   ]);
@@ -336,6 +337,12 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
   }
   const baseEnv = {
     ...process.env,
+    COMPOSE_PROFILES: "",
+    LIVEKIT_API_KEY: "examplekey",
+    LIVEKIT_API_SECRET: "a".repeat(64),
+    LIVEKIT_URL: "wss://rtc.example.com",
+    LIVEKIT_NODE_IP: "192.0.2.1",
+    LIVEKIT_MEDIA_BIND_IP: "10.0.0.2",
     ACTIVITY_WORKER_TOKEN: "test-token",
     BETTER_AUTH_SECRET: "test-secret",
     CONVEX_CLOUD_ORIGIN: "http://localhost:3210",
@@ -385,6 +392,40 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
       "docker-compose.amd.yaml",
     ]),
   ]);
+
+  expect(cpu.services.livekit).toBeUndefined();
+  const enabled = await renderCompose(["docker-compose.yaml", "docker-compose.amd.yaml"], {
+    COMPOSE_PROFILES: "livekit",
+  });
+  const server = enabled.services.livekit!;
+  expect(server.image).toBe("livekit/livekit-server:v1.14.0");
+  expect(server.environment.NODE_IP).toBe(baseEnv.LIVEKIT_NODE_IP);
+  expect(server.environment.LIVEKIT_API_SECRET).toBe(baseEnv.LIVEKIT_API_SECRET);
+  expect(server.command.join(" ")).not.toContain("--dev");
+  expect(server.expose).toContain("7880");
+  expect(server.ports).toEqual([
+    expect.objectContaining({ host_ip: "10.0.0.2", published: "7881", protocol: "tcp" }),
+    expect.objectContaining({ host_ip: "10.0.0.2", published: "7882", protocol: "udp" }),
+  ]);
+  expect(enabled.services["backend-deploy"]!.environment).toMatchObject({
+    LIVEKIT_URL: baseEnv.LIVEKIT_URL,
+    LIVEKIT_API_KEY: baseEnv.LIVEKIT_API_KEY,
+    LIVEKIT_API_SECRET: baseEnv.LIVEKIT_API_SECRET,
+  });
+  expect(JSON.stringify(enabled.services.web)).not.toContain(baseEnv.LIVEKIT_API_SECRET);
+  for (const { services } of [nvidiaDev, amdDev]) {
+    const local = services.livekit!;
+    expect(local.command).toContain("--dev");
+    expect(local.ports.map((port: { host_ip: string }) => port.host_ip)).toEqual([
+      "127.0.0.1",
+      "127.0.0.1",
+      "127.0.0.1",
+    ]);
+    expect(local.ports[0].published).toBe("7880");
+    expect(local.environment?.LIVEKIT_API_SECRET).toBeUndefined();
+    expect(services["backend-deploy"]!.environment.LIVEKIT_URL).toBeUndefined();
+    expect(services["backend-deploy"]!.environment.LIVEKIT_API_SECRET).toBeUndefined();
+  }
 
   // Base CPU stack stays untouched
   expect(cpu.services["metadata-worker"]!.environment.METADATA_DEVICE).toBe("cpu");

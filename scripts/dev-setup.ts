@@ -61,7 +61,16 @@ const workerSettings = readFileSync(resolve(root, ".env"), "utf8").match(
   /^(ACTIVITY_WORKER_TOKEN|WORKER_SIGNING_SECRET)=.*$/gm,
 );
 if (workerSettings?.length !== 2) throw new Error("Missing worker secrets in root .env");
-const liveAudioSettings = env.match(/^LIVEKIT_(URL|API_KEY|API_SECRET)=.*$/gm) ?? [];
+const liveAudioSettings = env.match(/^LIVEKIT_(URL|API_KEY|API_SECRET)=.+$/gm) ?? [];
+if (liveAudioSettings.length === 0) {
+  liveAudioSettings.push(
+    "LIVEKIT_URL=ws://127.0.0.1:7880",
+    "LIVEKIT_API_KEY=devkey",
+    "LIVEKIT_API_SECRET=secret",
+  );
+} else if (liveAudioSettings.length !== 3) {
+  throw new Error("Set all three LiveKit settings or leave them empty for local development.");
+}
 const billingSettings =
   env.match(/^STRIPE_(SECRET_KEY|WEBHOOK_SECRET|PREMIUM_PRICE_ID)=.+$/gm) ?? [];
 const emailSettings =
@@ -75,6 +84,7 @@ run("docker", [
   "--wait",
   ...(reuseBackend ? ["--no-recreate"] : []),
   "backend",
+  "livekit",
 ]);
 const key = spawnSync("docker", [...compose, "exec", "-T", "backend", "./generate_admin_key.sh"], {
   cwd: root,

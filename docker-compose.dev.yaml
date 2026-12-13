@@ -1,4 +1,22 @@
 services:
+  # Never publish the well-known LiveKit development credentials on the LAN.
+  livekit:
+    profiles: !reset []
+    entrypoint: ["/livekit-server"]
+    command: ["--dev", "--bind", "0.0.0.0", "--node-ip", "127.0.0.1", "--udp-port", "7882"]
+    environment: !reset {}
+    ports: !override
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881/tcp"
+      - "127.0.0.1:7882:7882/udp"
+
+  # Local Convex settings are owned by dev:setup.
+  backend-deploy:
+    environment:
+      LIVEKIT_URL: !reset null
+      LIVEKIT_API_KEY: !reset null
+      LIVEKIT_API_SECRET: !reset null
+
   mailpit:
     image: axllent/mailpit:v1.32.0
     profiles: [mailpit]
