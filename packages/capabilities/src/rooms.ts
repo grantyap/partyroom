@@ -7,6 +7,7 @@ export const rooms = {
   read: `${roomKey}:read`,
   create: `${roomKey}:create`,
   update: `${roomKey}:update`,
+  useMicrophone: `${roomKey}:useMicrophone`,
   chat: `${roomKey}:chat`,
   controlPlayback: `${roomKey}:controlPlayback`,
   addToQueue: `${roomKey}:addToQueue`,

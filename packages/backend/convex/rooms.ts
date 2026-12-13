@@ -7,10 +7,7 @@ import { authComponent, getCurrentUserImpl } from "./auth";
 import { capabilities, requireCapability, type RoomPermission } from "./capabilities";
 import { createInitialPlayback } from "./playbackState";
 import { roomError, roomErrorCodes } from "./roomErrors";
-import {
-  defaultRoomMemberPermissions,
-  roomMemberPermissionsSchema,
-} from "./rooms.schema";
+import { defaultRoomMemberPermissions, roomMemberPermissionsSchema } from "./rooms.schema";
 
 const roomDocSchema = v.object({
   _id: v.id("rooms"),
@@ -35,6 +32,7 @@ const roomMemberPermissionByCapability = {
   [capabilities.rooms.addToQueue]: "addToQueue",
   [capabilities.rooms.reorderQueue]: "reorderQueue",
   [capabilities.rooms.removeFromQueue]: "removeFromQueue",
+  [capabilities.rooms.useMicrophone]: "useMicrophone",
   [capabilities.rooms.chat]: "sendChat",
 } as const;
 
@@ -64,7 +62,7 @@ export const getRoomByName = query({
 
     return {
       ...room,
-      memberPermissions: room.memberPermissions ?? defaultRoomMemberPermissions,
+      memberPermissions: { ...defaultRoomMemberPermissions, ...room.memberPermissions },
     };
   },
 });
@@ -86,7 +84,7 @@ export const getRooms = query({
       .then((ownedRooms) =>
         ownedRooms.map((ownedRoom) => ({
           ...ownedRoom,
-          memberPermissions: ownedRoom.memberPermissions ?? defaultRoomMemberPermissions,
+          memberPermissions: { ...defaultRoomMemberPermissions, ...ownedRoom.memberPermissions },
           owner: { name: user.name },
         })),
       );
@@ -132,7 +130,7 @@ export const getRecentRooms = query({
         if (!owner) return null;
         return {
           ...room,
-          memberPermissions: room.memberPermissions ?? defaultRoomMemberPermissions,
+          memberPermissions: { ...defaultRoomMemberPermissions, ...room.memberPermissions },
           owner: { name: owner.name },
           lastVisitedAt,
         };
@@ -184,7 +182,7 @@ export async function recordRoomVisitByNameForUser(
 
   return {
     ...room,
-    memberPermissions: room.memberPermissions ?? defaultRoomMemberPermissions,
+    memberPermissions: { ...defaultRoomMemberPermissions, ...room.memberPermissions },
   };
 }
 
@@ -258,7 +256,9 @@ export function userHasRoomPermission(opts: {
     roomMemberPermissionByCapability[
       opts.permission as keyof typeof roomMemberPermissionByCapability
     ];
-  return setting ? (opts.room.memberPermissions ?? defaultRoomMemberPermissions)[setting] : false;
+  return setting
+    ? (opts.room.memberPermissions?.[setting] ?? defaultRoomMemberPermissions[setting])
+    : false;
 }
 
 export const requireRoomPermission = (...args: Parameters<typeof userHasRoomPermission>) => {
