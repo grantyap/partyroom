@@ -246,6 +246,44 @@ Client-side transposition uses AudioWorklet, which requires a secure browser con
 Use `localhost` on the development machine, or trusted HTTPS when testing from other
 devices. Plain HTTP on a LAN IP address cannot transpose; native playback still works.
 
+### Live vocals (optional)
+
+Room audio uses LiveKit for WebRTC and Convex for room access. If the three
+LiveKit function settings are empty, the room works with no mic controls.
+To try it locally, run a separate loopback-only LiveKit development server.
+
+```bash
+docker run --rm -p 127.0.0.1:7880:7880 -p 127.0.0.1:7881:7881 \
+  -p 127.0.0.1:7882:7882/udp livekit/livekit-server:v1.14.0 \
+  --dev --bind 0.0.0.0 --node-ip 127.0.0.1 --udp-port 7882
+```
+
+Set these development values in `packages/backend/.env.local` and rerun
+`bun run dev:setup` with the current accelerator mode.
+
+```dotenv
+LIVEKIT_URL=ws://127.0.0.1:7880
+LIVEKIT_API_KEY=devkey
+LIVEKIT_API_SECRET=secret
+```
+
+For other devices use HTTPS and a client-reachable `wss://` LiveKit endpoint.
+Configure real credentials only in the Convex function environment. Never expose
+the dev server or put the API secret in web environment variables. Self-hosting
+also requires [WebRTC media connectivity](https://docs.livekit.io/transport/self-hosting/ports-firewall/)
+and a TURN fallback for restrictive networks.
+
+Everyone joins muted. **Unmute** starts capture and publishes only the processed
+voice. **Mute** releases the input. **Vocals** controls your outgoing gain, delay
+and reverb, plus local volume for each singer. Wear headphones to prevent feedback.
+**Room settings → Use microphone** switches between open and host-only mics and
+reconnects everyone muted. The backing track stays local and live vocals can
+arrive late relative to it. There is no automated network delay compensation.
+
+With the local LiveKit server running, test two Chromium sessions and simulated
+mic input against an isolated Convex backend with
+`E2E_LIVEKIT=1 bun run test:e2e -g "streams the mic"`.
+
 ### Local Stripe and Resend webhooks
 
 Install `cloudflared` once (`brew install cloudflared` on macOS). Set
