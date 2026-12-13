@@ -284,6 +284,9 @@ async function main() {
       env: cliEnv,
       input: [
         `SITE_URL=${webUrl}`,
+        ...(process.env.E2E_LIVEKIT === "1"
+          ? ["LIVEKIT_URL=ws://127.0.0.1:7880", "LIVEKIT_API_KEY=devkey", "LIVEKIT_API_SECRET=secret"]
+          : []),
         `BETTER_AUTH_SECRET=${betterAuthSecret}`,
         `WORKER_CONVEX_CLOUD_ORIGIN=${convexUrl}`,
         `ACTIVITY_WORKER_TOKEN=${workerToken}`,
