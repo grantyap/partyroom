@@ -39,10 +39,12 @@ layout. It handles playback, the empty state, skipping, and TV mode. Add an
 
 	let {
 		empty,
+		tvAudio,
 		class: className,
 		...restProps
 	}: HTMLAttributes<HTMLDivElement> & {
 		empty?: Snippet<[PlayerEmptyRenderProps]>;
+		tvAudio?: Snippet;
 	} = $props();
 
 	const playbackContext = usePlayback();
@@ -108,6 +110,9 @@ layout. It handles playback, the empty state, skipping, and TV mode. Add an
 	{...restProps}
 >
 	{#if playbackContext.tvMode}
+		<div class="absolute top-4 left-4 z-50 overflow-hidden rounded-2xl">
+			{@render tvAudio?.()}
+		</div>
 		<Button
 			class="absolute top-4 right-4 z-50 rounded-lg bg-zinc-900/80 text-white hover:bg-zinc-800 hover:text-white"
 			variant="ghost"

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { untrack } from "svelte";
+	import LiveAudio from "#lib/components/room/live-audio.svelte";
+	import { RoomAudio } from "#lib/live-audio/room-audio.svelte.js";
 	import { refreshAll } from "$app/navigation";
 	import { authClient } from "#lib/auth-client.js";
 	import { capabilities, hasCapability } from "#lib/capabilities.js";
@@ -25,7 +28,7 @@
 	import { api } from "@partyroom/backend/convex/_generated/api.js";
 	import type { Id } from "@partyroom/backend/convex/_generated/dataModel.js";
 	import { isRoomError, roomErrorCodes } from "@partyroom/backend/convex/roomErrors";
-	import { useMutation, useQuery } from "convex-svelte";
+	import { useAction, useMutation, useQuery } from "convex-svelte";
 	import type { PageProps } from "./$types";
 
 	const { params, data }: PageProps = $props();
@@ -92,6 +95,23 @@
 		joinAttempted = true;
 
 		void signInAsGuest();
+	});
+
+	const joinAudio = useAction(api.liveAudio.join);
+	let audio = $state.raw<RoomAudio>();
+	const openMic = $derived(roomData?.memberPermissions.useMicrophone ?? true);
+
+	$effect(() => {
+		const id = roomId;
+		const userId = data.user?._id;
+		if (!id || !userId || !auth.isAuthenticated || roomError || premiumRequired || joinError) return;
+		const session = new RoomAudio(() => joinAudio({ roomId: id }), openMic);
+		audio = session;
+		untrack(() => void session.connect());
+		return () => {
+			session.dispose();
+			audio = undefined;
+		};
 	});
 
 	async function signInAsGuest() {
@@ -279,6 +299,9 @@
 						<Playback.Player
 							class="w-full rounded-none border-0 shadow-none [&:not(.fixed)]:max-w-[calc(100cqh*16/9)] [&:not(.fixed)]:bg-transparent"
 						>
+							{#snippet tvAudio()}
+								{#if audio}<LiveAudio {audio} compact />{/if}
+							{/snippet}
 							{#snippet empty({ hasQueuedMedia })}
 								<div
 									class="flex aspect-video w-full flex-col items-center justify-center gap-3 px-2 text-center sm:gap-5"
@@ -325,6 +348,7 @@
 							{/if}
 						{/snippet}
 					</Playback.NowPlaying>
+					{#if audio}<LiveAudio {audio} members={onlineUsers} />{/if}
 					<Playback.Error class="px-4 pb-3 text-red-300" />
 				</section>
 
@@ -372,6 +396,7 @@
 						</p>{/if}
 					<RoomPermissions
 						permissions={roomData.memberPermissions}
+						hasLiveAudio={!!audio && audio.status !== "off"}
 						onChange={setMemberPermission}
 					/>
 				</div>
