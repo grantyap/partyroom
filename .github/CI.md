@@ -88,3 +88,55 @@ Real GPU inference and a complete media/playback check need a separate trusted
 GPU runner and fixtures. Run them for worker releases; the fast checks do not
 establish model accuracy, accelerator compatibility, or successful end-to-end media
 processing.
+
+## Pull request previews
+
+`PR preview` (`.github/workflows/pr-preview.yml`) deploys isolated HTTPS preview
+environments for trusted pull requests into Coolify's separate `Partyroom` /
+`previews` environment without modifying production (`kp6jq7ujpahe9scygna8fkm9`).
+
+### Lifecycle (launch, update, retire)
+
+- **Launch:** Add the `preview` label to a same-repository pull request from a
+  trusted maintainer (`OWNER`, `MEMBER`, or `COLLABORATOR`), or run
+  **Actions -> PR preview -> Run workflow** (`action=deploy`, `pr_number=<N>`)
+  from GitHub Web/Mobile.
+- **Update:** Pushing new commits to a `preview`-labeled PR automatically updates
+  its Coolify preview app pinned to the exact PR head SHA while preserving that
+  preview's isolated per-PR secrets and runtime configuration (including any
+  PR-specific runtime `LIVEKIT_*` settings).
+- **Retire:** Removing the `preview` label or closing/merging the PR deletes the
+  preview app, containers, network, and volumes automatically. A daily scheduled
+  `prune` run cleans up any orphaned previews for closed PRs.
+
+### URLs, isolation, and security boundaries
+
+- Single-level subdomains under `partyroom.lol` reuse Cloudflare Universal SSL
+  and the existing `*.partyroom.lol` Tunnel route without extra DNS records:
+  - Web: `https://pr-<N>.partyroom.lol`
+  - Convex Cloud API: `https://api-pr-<N>.partyroom.lol`
+  - Convex Site HTTP: `https://site-pr-<N>.partyroom.lol`
+- All three preview origins send `X-Robots-Tag: noindex, nofollow`.
+- Each preview gets its own Coolify application (`partyroom-pr-<N>`), Docker
+  Compose project/network/volumes, and randomly generated `BETTER_AUTH_SECRET`,
+  `ACTIVITY_WORKER_TOKEN`, and `WORKER_SIGNING_SECRET`.
+- Previews never start or route the Convex `dashboard`, never enable the bundled
+  `--profile livekit` service or AMD/NVIDIA GPU overlays, and never receive
+  production Stripe, Resend, S3, or Google Form credentials (`RESEND_TEST_MODE=true`).
+- Untrusted fork and cross-repository PRs are rejected in both the workflow gate
+  and `scripts/pr-preview.ts`. The workflow always checks out the trusted default
+  branch (`main`), never PR head code, and passes only validated metadata to
+  Coolify.
+
+### One-time activation
+
+The `preview` label and the GitHub `previews` environment variables
+(`COOLIFY_URL`, `COOLIFY_PROJECT_UUID`, `COOLIFY_PREVIEWS_ENV_UUID`,
+`COOLIFY_SERVER_UUID`, `COOLIFY_DESTINATION_UUID`, `PREVIEW_BASE_DOMAIN`) are
+preconfigured. To activate automated GitHub Actions triggers after promoting this
+workflow to `main`:
+
+1. Create a dedicated Coolify API token for previews and store it as the
+   `COOLIFY_PREVIEW_API_TOKEN` secret in the GitHub `previews` environment.
+2. Set the repository variable `PR_PREVIEWS_ENABLED` to `true`.
+
