@@ -321,6 +321,13 @@ export function buildPreviewEnvEntries(
   return entries;
 }
 
+export function buildPreviewComposeDomains(urls: PreviewUrls) {
+  return [
+    { name: "web", domain: `${urls.web}:3000` },
+    { name: "backend", domain: `${urls.api}:3210,${urls.site}:3211` },
+  ];
+}
+
 export function buildAppUpdatePayload(options: {
   prNumber: number;
   branch: string;
@@ -328,6 +335,7 @@ export function buildAppUpdatePayload(options: {
   repository: string;
   appUuid: string;
   urls: PreviewUrls;
+  includeComposeDomains?: boolean;
 }) {
   const pr = parsePullRequestNumber(options.prNumber);
   const sha = validateCommitSha(options.sha);
@@ -339,10 +347,9 @@ export function buildAppUpdatePayload(options: {
     git_branch: options.branch,
     git_commit_sha: sha,
     is_force_https_enabled: false,
-    docker_compose_domains: [
-      { name: "web", domain: `${options.urls.web}:3000` },
-      { name: "backend", domain: `${options.urls.api}:3210,${options.urls.site}:3211` },
-    ],
+    ...(options.includeComposeDomains === false
+      ? {}
+      : { docker_compose_domains: buildPreviewComposeDomains(options.urls) }),
     noindex_domains: [options.urls.web, options.urls.api, options.urls.site],
     docker_compose_custom_build_command: buildCommand,
     docker_compose_custom_start_command: startCommand,
@@ -389,6 +396,22 @@ export class CoolifyClient {
     return env.applications ?? [];
   }
 
+  async getApplication(uuid: string): Promise<{
+    uuid: string;
+    name: string;
+    status?: string;
+    docker_compose_raw?: string | null;
+    docker_compose_domains?: string | null;
+  }> {
+    return this.request<{
+      uuid: string;
+      name: string;
+      status?: string;
+      docker_compose_raw?: string | null;
+      docker_compose_domains?: string | null;
+    }>(`/applications/${encodeURIComponent(uuid)}`);
+  }
+
   async createPublicComposeApplication(body: {
     project_uuid: string;
     environment_uuid: string;
@@ -401,6 +424,9 @@ export class CoolifyClient {
     git_commit_sha: string;
     build_pack: "dockercompose";
     docker_compose_location: string;
+    docker_compose_domains: Array<{ name: string; domain: string }>;
+    is_force_https_enabled: false;
+    autogenerate_domain?: false;
     instant_deploy: false;
   }): Promise<{ uuid: string }> {
     return this.request<{ uuid: string }>("/applications/public", {
@@ -655,7 +681,11 @@ export async function deployPreview(
   client: CoolifyClient,
   config: CoolifyConfig,
   pr: PullRequestTrustMetadata,
-  options: { wait?: boolean; verify?: boolean; force?: boolean } = {},
+  options: {
+    wait?: boolean;
+    verify?: boolean;
+    force?: boolean;
+  } = {},
 ): Promise<{ appUuid: string; deploymentUuid: string; urls: PreviewUrls; created: boolean }> {
   assertTrustedPullRequest(pr);
   const name = previewAppName(pr.number);
@@ -666,11 +696,29 @@ export async function deployPreview(
   );
   const existing = existingApps.find((app) => app.name === name);
 
-  let appUuid: string;
+  let appUuid: string | null = null;
   let created = false;
+  let includeComposeDomains = false;
   if (existing) {
-    appUuid = existing.uuid;
-  } else {
+    const details = await client.getApplication(existing.uuid);
+    const missingComposeRaw =
+      details.docker_compose_raw === null || details.docker_compose_raw === "";
+    const missingDomains = !details.docker_compose_domains || details.docker_compose_domains === "[]";
+    if (missingComposeRaw && missingDomains) {
+      // Coolify strips docker_compose_raw on POST /applications/public and rejects
+      // docker_compose_domains on PATCH until the first deploy loads docker-compose.yaml.
+      // Recreate an uninitialized shell that was created without docker_compose_domains.
+      if (parsePreviewAppPrNumber(existing.name) !== pr.number) {
+        throw new Error(`Refusing to recreate non-preview application ${existing.name}`);
+      }
+      await client.deleteApplication(existing.uuid);
+    } else {
+      appUuid = existing.uuid;
+      includeComposeDomains = !missingComposeRaw;
+    }
+  }
+
+  if (!appUuid) {
     const createdApp = await client.createPublicComposeApplication({
       project_uuid: config.projectUuid,
       environment_uuid: config.previewsEnvUuid,
@@ -683,10 +731,14 @@ export async function deployPreview(
       git_commit_sha: pr.headSha,
       build_pack: "dockercompose",
       docker_compose_location: "/docker-compose.yaml",
+      docker_compose_domains: buildPreviewComposeDomains(urls),
+      is_force_https_enabled: false,
+      autogenerate_domain: false,
       instant_deploy: false,
     });
     appUuid = createdApp.uuid;
     created = true;
+    includeComposeDomains = false;
   }
 
   await client.updateApplication(
@@ -698,6 +750,7 @@ export async function deployPreview(
       repository: config.repository,
       appUuid,
       urls,
+      includeComposeDomains,
     }),
   );
 
