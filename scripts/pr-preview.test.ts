@@ -192,7 +192,8 @@ test("deployPreview, cleanupPreview, and pruneClosedPreviews isolate operations 
     if (url.endsWith("/applications/apppr61abc123/envs/bulk") && method === "PATCH") {
       return Response.json({ ok: true });
     }
-    if (url.includes("/deploy?uuid=apppr61abc123")) {
+    if (url.endsWith("/deploy") && method === "POST") {
+      expect(body).toEqual({ uuid: "apppr61abc123", force: false });
       return Response.json({ deployments: [{ deployment_uuid: "dep-1" }] });
     }
     if (url.endsWith("/deployments/dep-1")) {
@@ -341,7 +342,9 @@ test("deployPreview sets docker_compose_domains on POST for new apps, avoids 422
     ) {
       return Response.json({ ok: true });
     }
-    if (url.includes("/deploy?uuid=freshpr64uuid") || url.includes("/deploy?uuid=createdpr64uuid")) {
+    if (url.endsWith("/deploy") && method === "POST") {
+      expect(["freshpr64uuid", "createdpr64uuid"]).toContain(String(body?.uuid));
+      expect(body?.force).toBe(false);
       return Response.json({ deployments: [{ deployment_uuid: "dep-64" }] });
     }
     if (url.endsWith("/deployments/dep-64")) {
