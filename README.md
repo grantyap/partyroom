@@ -265,14 +265,17 @@ everyone muted. Live vocals can arrive late relative to the local backing track.
 There is no automated network delay compensation.
 
 With the development server running, use
-`E2E_LIVEKIT=1 bun run test:e2e -g "streams the mic"` to test two Chromium
-sessions with simulated input and an isolated Convex backend. To run only
-LiveKit for this test on a machine without a running development stack, use
+`E2E_LIVEKIT=1 bun run test:e2e -g "Live vocals"` to test simulated microphones
+in Chromium with an isolated Convex backend. The tests check decoded output,
+listener volume, mute and host-only permissions. A duet test checks that both
+singers receive each other and a third listener receives both streams, using
+WebRTC statistics to verify UDP 7882 and TCP 7881 on loopback. To run only
+LiveKit for these tests on a machine without a running development stack, use
 the following commands from the repository root.
 
 ```bash
 docker compose --env-file .env.example -p vocals-test -f docker-compose.yaml -f docker-compose.dev.yaml up -d --wait livekit
-E2E_LIVEKIT=1 bun run test:e2e -g "streams the mic"
+E2E_LIVEKIT=1 bun run test:e2e -g "Live vocals"
 docker compose --env-file .env.example -p vocals-test -f docker-compose.yaml -f docker-compose.dev.yaml down
 ```
 
