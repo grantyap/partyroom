@@ -42,6 +42,21 @@ function scan(name: string, base: Record<string, unknown>, component?: string) {
   return { scanned, active };
 }
 
+function hasDeployedFunctions(): boolean {
+  const result = Bun.spawnSync(["bunx", "convex", "function-spec"], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (result.exitCode !== 0) return true;
+  try {
+    const spec = JSON.parse(result.stdout.toString()) as { functions?: unknown[] };
+    return Array.isArray(spec.functions) ? spec.functions.length > 0 : true;
+  } catch {
+    return true;
+  }
+}
+
 function routingVersionOrNull(): 1 | 2 | null {
   const result = Bun.spawnSync(
     ["bunx", "convex", "run", "migration/workflowStateRedesign:getRoutingVersion", "{}"],
@@ -78,6 +93,12 @@ function authorized() {
 if (command === "prepare-v2") {
   if (routingVersionOrNull() === 2) {
     console.log("Workflow routing is already v2; continuing normal deployment");
+    process.exit(0);
+  }
+  if (!hasDeployedFunctions()) {
+    cli(["env", "set", "MEDIA_WORKFLOW_DRAIN", "1"]);
+    cli(["env", "set", "MEDIA_WORKFLOW_CUTOVER_AUTHORIZED", "1"]);
+    console.log("Fresh empty deployment with no functions; authorizing v2");
     process.exit(0);
   }
   const report = liveDrain();
