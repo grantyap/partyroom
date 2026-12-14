@@ -124,8 +124,9 @@ environments for trusted pull requests into Coolify's separate `Partyroom` /
 - Previews never start or route the Convex `dashboard`, never enable the bundled
   `--profile livekit` service or AMD/NVIDIA GPU overlays, and never receive
   production Stripe, Resend, S3, or Google Form credentials (`RESEND_TEST_MODE=true`).
-- Untrusted fork and cross-repository PRs are rejected in both the workflow gate
-  and `scripts/pr-preview.ts`. The workflow always checks out the trusted default
+- Untrusted fork and cross-repository PRs are rejected natively by GitHub's
+  `pull_request` secret isolation and by both the workflow gate and
+  `scripts/pr-preview.ts`. The workflow always checks out the trusted default
   branch (`main`), never PR head code, and passes only validated metadata to
   Coolify.
 
