@@ -9,6 +9,8 @@ services:
     expose:
       - "7880"
     ports:
+      # A connector outside this Compose network needs a private signaling target.
+      - "${LIVEKIT_SIGNAL_BIND_IP:-127.0.0.1}:7880:7880/tcp"
       - "${LIVEKIT_MEDIA_BIND_IP:-127.0.0.1}:7881:7881/tcp"
       - "${LIVEKIT_MEDIA_BIND_IP:-127.0.0.1}:7882:7882/udp"
     environment:
