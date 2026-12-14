@@ -62,14 +62,25 @@ If access from restrictive networks is required, also plan a reachable
 [TURN/TLS fallback](https://docs.livekit.io/transport/self-hosting/deployment/).
 The bundled configuration provides direct UDP and TCP media only.
 
-### Verify the rollout
+### Verify the media path before enabling vocals
+
+Run these checks with a private test room on a staging deployment using the
+intended public routes. Repeat after rollout. The loopback tests in CI exercise
+the browser and LiveKit, but cannot verify a public proxy or connector.
+
+Confirm the signaling hostname accepts secure WebSockets to LiveKit on 7880.
+For a forwarding VPS, verify the advertised address is the VPS public IP and
+that each media route targets an address reachable from the connector. Keep
+the development server and its test credentials off the public network.
 
 1. Join a room from two devices, one on cellular and one on Wi-Fi. Use headphones.
    Verify both join muted and can enable sound without granting mic access.
 2. Unmute one device. Verify the other hears audio and sees the singer. Check
    the browser's WebRTC statistics for a selected candidate pair and increasing
    inbound audio bytes. Record the candidate address, transport and round-trip
-   time. Repeat from the other device.
+   time. Repeat from the other device. Confirm UDP 7882 normally and TCP 7881
+   with UDP unavailable on a test client. Have both singers unmute together
+   and verify that a third, muted listener hears both.
 3. Enable delay or reverb, mute, then change visitor microphone permission.
    Verify the listener hears the effect, mute releases capture and both devices
    rejoin muted with the new permissions. Confirm visitors can still hear the host.
