@@ -26,13 +26,13 @@ layout, compose `Playback.QueueForm`, `Playback.QueueList`,
 </script>
 
 <div class="flex h-full min-h-0 flex-col" data-slot="playback-queue">
-	<div class="flex shrink-0 items-center justify-between px-4 pt-4 pb-2">
-		<h2 class="font-heading text-[0.65rem] font-semibold tracking-widest text-muted-foreground uppercase">Up next</h2>
-		<p class="text-[0.65rem] text-muted-foreground">Ready songs first</p>
+	<div class="flex shrink-0 items-center justify-between px-4 pt-4 pb-2 [@media(height<700px)]:pt-2">
+		<h2 class="text-sm font-semibold">Up next</h2>
+		<p class="text-xs text-muted-foreground">Ready songs first</p>
 	</div>
 	<RoomTabs.ScrollArea><QueueList /></RoomTabs.ScrollArea>
 	{#if playbackContext.playback?.permissions.addToQueue}
-		<RoomTabs.Footer class="border-t bg-muted/20 p-3 sm:p-4">
+		<RoomTabs.Footer class="border-t bg-card p-3 sm:p-4">
 			<QueueForm />
 		</RoomTabs.Footer>
 	{:else}

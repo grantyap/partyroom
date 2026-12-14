@@ -73,9 +73,9 @@
 					aria-checked={permissions[permission.key]}
 					disabled={saving}
 					onclick={() => void toggle(permission.key)}
-					class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-muted transition-colors before:absolute before:-inset-2 aria-checked:bg-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring disabled:opacity-50"
+					class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-muted-foreground transition-colors before:absolute before:-inset-2 aria-checked:bg-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring disabled:opacity-50"
 				>
-					<span class="size-4 rounded-full bg-white shadow-sm transition-transform" class:translate-x-6={permissions[permission.key]} class:translate-x-1={!permissions[permission.key]}></span>
+					<span class="size-4 rounded-full bg-white dark:bg-background shadow-sm transition-transform" class:translate-x-6={permissions[permission.key]} class:translate-x-1={!permissions[permission.key]}></span>
 				</button>
 			</div>
 		{/each}

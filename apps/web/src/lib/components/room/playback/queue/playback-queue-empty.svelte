@@ -38,12 +38,12 @@ state. It renders nothing while the queue contains a song.
 	{:else}
 		<li
 			data-slot="playback-queue-empty"
-			class={cn("flex flex-col items-center px-5 py-8 text-center text-sm text-muted-foreground", className)}
+			class={cn("flex min-h-24 flex-col items-center justify-center px-3 py-2 text-center text-sm text-muted-foreground", className)}
 			{...restProps}
 		>
-			<ListMusic class="mb-3 size-7 opacity-50" strokeWidth={1.5} />
-			<p class="font-heading font-medium text-foreground">Room for another song</p>
-			<p class="mt-1 max-w-52 text-xs leading-relaxed">{playbackContext.playback?.permissions.addToQueue ? "Search YouTube or paste a video link below." : "The next songs will appear here."}</p>
+			<ListMusic class="mb-3 size-8 text-primary [@media(height<700px)]:hidden" strokeWidth={1.5} />
+			<p class="font-heading text-xl font-bold tracking-tight text-foreground">Queue is empty</p>
+			<p class="mt-1 max-w-60 text-sm leading-relaxed [@media(height<700px)]:text-xs">{playbackContext.playback?.permissions.addToQueue ? "Search for a song or paste a YouTube link below." : "The next songs will appear here."}</p>
 		</li>
 	{/if}
 {/if}

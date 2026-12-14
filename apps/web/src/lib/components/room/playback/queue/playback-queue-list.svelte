@@ -148,7 +148,7 @@ working.
 		{/if}
 		<ul
 			data-slot="playback-queue-list"
-			class={cn("min-h-24 divide-y divide-border/60 px-2 pb-2", className)}
+			class={cn("min-h-full divide-y divide-border/60 px-2 pb-2", displayedQueue.length === 0 && "grid items-center", className)}
 			{...restProps}
 		>
 			{#each displayedQueue as item, index (item._id)}

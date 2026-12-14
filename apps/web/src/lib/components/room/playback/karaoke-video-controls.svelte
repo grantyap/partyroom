@@ -82,12 +82,12 @@
 							style="width: var(--slider-progress)"
 						></div>
 						<div
-							class="absolute inset-y-0 left-0 bg-primary"
+							class="absolute inset-y-0 left-0 bg-[#d2a1ff]"
 							style="width: var(--slider-fill)"
 						></div>
 					</div>
 					<div
-						class="absolute size-3 rounded-full border border-primary bg-white shadow-sm transition-transform group-data-[active]:scale-125"
+						class="absolute size-3 rounded-full border border-[#d2a1ff] bg-white shadow-sm transition-transform group-data-[active]:scale-125"
 						style="left: var(--slider-fill); transform: translateX(-50%)"
 					></div>
 				</media-time-slider>

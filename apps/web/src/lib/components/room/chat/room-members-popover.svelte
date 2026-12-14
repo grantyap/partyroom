@@ -56,7 +56,7 @@
 
 	<Popover.Content side="top" align="start" sideOffset={8} class="max-h-80 w-64 gap-3 rounded-xl p-3">
 		<Popover.Header class="gap-0.5">
-			<Popover.Title>In this chat</Popover.Title>
+			<Popover.Title>In this room</Popover.Title>
 			<Popover.Description>{peopleLabel}</Popover.Description>
 		</Popover.Header>
 
