@@ -3,6 +3,7 @@ import {
   assertTrustedPullRequest,
   buildAppUpdatePayload,
   buildComposeCommands,
+  buildPreviewComposeDomains,
   buildPreviewEnvEntries,
   buildPreviewUrls,
   cleanupPreview,
@@ -170,6 +171,14 @@ test("deployPreview, cleanupPreview, and pruneClosedPreviews isolate operations 
         ],
       });
     }
+    if (url.endsWith("/applications/apppr61abc123") && method === "GET") {
+      return Response.json({
+        uuid: "apppr61abc123",
+        name: "partyroom-pr-61",
+        docker_compose_raw: "services:\n  web:\n    expose: ['3000']\n",
+        docker_compose_domains: JSON.stringify({ web: { domain: "https://pr-61.partyroom.lol" } }),
+      });
+    }
     if (url.endsWith("/applications/apppr61abc123") && method === "PATCH") {
       return Response.json({ uuid: "apppr61abc123" });
     }
@@ -249,6 +258,139 @@ test("deployPreview, cleanupPreview, and pruneClosedPreviews isolate operations 
   const pruned = await pruneClosedPreviews(client, config, undefined, mockFetch);
   expect(pruned).toEqual([{ prNumber: 61, appUuid: "apppr61abc123" }]);
   expect(calls.some((c) => c.url.includes("appother999"))).toBe(false);
+});
+
+test("deployPreview sets docker_compose_domains on POST for new apps, avoids 422 before first deploy, and recovers uninitialized shells", async () => {
+  const calls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+  let listCount = 0;
+  const expectedDomains = buildPreviewComposeDomains(buildPreviewUrls(64));
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    calls.push({ method, url, body });
+
+    if (url.endsWith("/projects/proj1/env-previews") && method === "GET") {
+      listCount += 1;
+      if (listCount === 1) {
+        return Response.json({ applications: [] });
+      }
+      if (listCount === 2) {
+        return Response.json({
+          applications: [{ uuid: "createdpr64uuid", name: "partyroom-pr-64" }],
+        });
+      }
+      return Response.json({
+        applications: [{ uuid: "brokenpr64uuid", name: "partyroom-pr-64" }],
+      });
+    }
+    if (url.endsWith("/applications/createdpr64uuid") && method === "GET") {
+      return Response.json({
+        uuid: "createdpr64uuid",
+        name: "partyroom-pr-64",
+        docker_compose_raw: null,
+        docker_compose_domains: JSON.stringify({
+          web: { domain: "https://pr-64.partyroom.lol" },
+          backend: { domain: "https://api-pr-64.partyroom.lol,https://site-pr-64.partyroom.lol" },
+        }),
+      });
+    }
+    if (url.endsWith("/applications/brokenpr64uuid") && method === "GET") {
+      return Response.json({
+        uuid: "brokenpr64uuid",
+        name: "partyroom-pr-64",
+        docker_compose_raw: null,
+        docker_compose_domains: null,
+      });
+    }
+    if (url.includes("/applications/brokenpr64uuid?") && method === "DELETE") {
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith("/applications/public") && method === "POST") {
+      expect(body?.docker_compose_domains).toEqual(expectedDomains);
+      expect(body?.is_force_https_enabled).toBe(false);
+      expect(body?.autogenerate_domain).toBe(false);
+      expect(body?.git_commit_sha).toBe(VALID_SHA);
+      return Response.json({ uuid: "freshpr64uuid" });
+    }
+    if (
+      (url.endsWith("/applications/freshpr64uuid") || url.endsWith("/applications/createdpr64uuid")) &&
+      method === "PATCH"
+    ) {
+      expect(body?.docker_compose_domains).toBeUndefined();
+      expect(body?.noindex_domains).toEqual([
+        "https://pr-64.partyroom.lol",
+        "https://api-pr-64.partyroom.lol",
+        "https://site-pr-64.partyroom.lol",
+      ]);
+      expect(body?.is_force_https_enabled).toBe(false);
+      return Response.json({ uuid: url.split("/").pop() });
+    }
+    if (
+      (url.endsWith("/applications/freshpr64uuid/envs") ||
+        url.endsWith("/applications/createdpr64uuid/envs")) &&
+      method === "GET"
+    ) {
+      return Response.json([]);
+    }
+    if (
+      (url.endsWith("/applications/freshpr64uuid/envs/bulk") ||
+        url.endsWith("/applications/createdpr64uuid/envs/bulk")) &&
+      method === "PATCH"
+    ) {
+      return Response.json({ ok: true });
+    }
+    if (url.includes("/deploy?uuid=freshpr64uuid") || url.includes("/deploy?uuid=createdpr64uuid")) {
+      return Response.json({ deployments: [{ deployment_uuid: "dep-64" }] });
+    }
+    if (url.endsWith("/deployments/dep-64")) {
+      return Response.json({ status: "finished" });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  }) as unknown as typeof fetch;
+
+  const client = new CoolifyClient("https://coolify.example.com", "token", mockFetch);
+  const config = {
+    url: "https://coolify.example.com",
+    token: "token",
+    projectUuid: "proj1",
+    previewsEnvUuid: "env-previews",
+    serverUuid: "srv1",
+    destinationUuid: "dst1",
+    baseDomain: "partyroom.lol",
+    repository: "grantyap/partyroom",
+  };
+  const pr = {
+    number: 64,
+    baseRepo: "grantyap/partyroom",
+    headRepo: "grantyap/partyroom",
+    headFork: false,
+    authorAssociation: "OWNER",
+    headRef: "fix/pr-preview-trigger",
+    headSha: VALID_SHA,
+  };
+
+  // Case 1: brand-new preview sets docker_compose_domains on POST and omits it on PATCH.
+  const fresh = await deployPreview(client, config, pr, { wait: true, verify: false });
+  expect(fresh.created).toBe(true);
+  expect(fresh.appUuid).toBe("freshpr64uuid");
+
+  // Case 2: app created with domains before first deploy completes is reused without 422.
+  const retried = await deployPreview(client, config, pr, { wait: true, verify: false });
+  expect(retried.created).toBe(false);
+  expect(retried.appUuid).toBe("createdpr64uuid");
+  expect(
+    calls.some((c) => c.method === "DELETE" && c.url.includes("/applications/createdpr64uuid?")),
+  ).toBe(false);
+
+  // Case 3: uninitialized shell (missing both docker_compose_raw and docker_compose_domains) is recreated.
+  const recovered = await deployPreview(client, config, pr, { wait: true, verify: false });
+  expect(recovered.created).toBe(true);
+  expect(recovered.appUuid).toBe("freshpr64uuid");
+  expect(
+    calls.some((c) => c.method === "DELETE" && c.url.includes("/applications/brokenpr64uuid?")),
+  ).toBe(true);
 });
 
 test("verifyPublicPreview validates login, noindex, Better Auth session, and isolated Convex query", async () => {
