@@ -460,7 +460,10 @@ export class CoolifyClient {
     const result = await this.request<{
       deployments?: Array<{ deployment_uuid?: string }>;
       deployment_uuid?: string;
-    }>(`/deploy?uuid=${encodeURIComponent(uuid)}&force=${force ? "true" : "false"}`);
+    }>("/deploy", {
+      method: "POST",
+      body: JSON.stringify({ uuid, force }),
+    });
     const deploymentUuid = result.deployment_uuid ?? result.deployments?.[0]?.deployment_uuid;
     if (!deploymentUuid) {
       throw new Error(`Coolify did not return a deployment UUID for application ${uuid}`);
