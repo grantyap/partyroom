@@ -294,6 +294,12 @@ support. Configure the following runtime values in Coolify.
 | `LIVEKIT_API_SECRET` | Separate secret generated with `openssl rand -hex 32` |
 | `LIVEKIT_NODE_IP` | Public IPv4 address browsers use for media |
 | `LIVEKIT_MEDIA_BIND_IP` | Docker host address receiving media, for example the LAN or WireGuard IP. Defaults to loopback |
+| `LIVEKIT_SIGNAL_BIND_IP` | Private host address for a signaling proxy outside the Compose network. Defaults to loopback |
+
+If a tunnel connector runs in a separate Docker network, verify its host gateway
+address and bind signaling to that private address. Check from the connector
+that the LiveKit root responds over HTTP on 7880. Publish only HTTPS and
+WebSockets on the public signaling hostname. Keep port 7880 private.
 
 Forward UDP 7882 and TCP 7881 to the same ports on the bind address. See
 [LiveKit's firewall guide](https://docs.livekit.io/transport/self-hosting/ports-firewall/).

@@ -343,6 +343,7 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
     LIVEKIT_URL: "wss://rtc.example.com",
     LIVEKIT_NODE_IP: "192.0.2.1",
     LIVEKIT_MEDIA_BIND_IP: "10.0.0.2",
+    LIVEKIT_SIGNAL_BIND_IP: "",
     ACTIVITY_WORKER_TOKEN: "test-token",
     BETTER_AUTH_SECRET: "test-secret",
     CONVEX_CLOUD_ORIGIN: "http://localhost:3210",
@@ -404,9 +405,20 @@ test("merged CPU, NVIDIA, and AMD Compose configurations resolve cleanly", async
   expect(server.command.join(" ")).not.toContain("--dev");
   expect(server.expose).toContain("7880");
   expect(server.ports).toEqual([
+    expect.objectContaining({ host_ip: "127.0.0.1", published: "7880", protocol: "tcp" }),
     expect.objectContaining({ host_ip: "10.0.0.2", published: "7881", protocol: "tcp" }),
     expect.objectContaining({ host_ip: "10.0.0.2", published: "7882", protocol: "udp" }),
   ]);
+  const connector = await renderCompose(["docker-compose.yaml", "docker-compose.amd.yaml"], {
+    COMPOSE_PROFILES: "livekit",
+    LIVEKIT_SIGNAL_BIND_IP: "10.0.0.3",
+  });
+  expect(connector.services.livekit!.ports[0]).toMatchObject({
+    host_ip: "10.0.0.3",
+    published: "7880",
+    target: 7880,
+    protocol: "tcp",
+  });
   expect(enabled.services["backend-deploy"]!.environment).toMatchObject({
     LIVEKIT_URL: baseEnv.LIVEKIT_URL,
     LIVEKIT_API_KEY: baseEnv.LIVEKIT_API_KEY,
