@@ -11,6 +11,12 @@ verifies generated activity contracts, and runs Python unittest suites with Pyth
 3.12 and frozen uv dependencies. The lyrics job uses CPU dependencies. Model
 inference is mocked in unit tests; no model downloads or GPU are needed.
 
+The first browser shard also runs the live vocal tests against a disposable
+loopback LiveKit container and isolated Convex backend. Chromium uses simulated
+microphones. The tests verify audio output, listener volume, room permissions
+and simultaneous streams over UDP and TCP. Public routing and device latency
+still require the [rollout checks](../scripts/production-smoke.md#live-vocals).
+
 All standard production images (`web`, `backend-deploy`, `media-worker`,
 `annotations-worker`, `stem-worker`, `lyrics-worker`, and `metadata-worker`) are
 built independently on Linux with in-container runtime smoke or unit tests. The
