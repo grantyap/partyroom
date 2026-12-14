@@ -97,17 +97,18 @@ environments for trusted pull requests into Coolify's separate `Partyroom` /
 
 ### Lifecycle (launch, update, retire)
 
-- **Launch:** Add the `preview` label to a same-repository pull request from a
-  trusted maintainer (`OWNER`, `MEMBER`, or `COLLABORATOR`), or run
-  **Actions -> PR preview -> Run workflow** (`action=deploy`, `pr_number=<N>`)
-  from GitHub Web/Mobile.
-- **Update:** Pushing new commits to a `preview`-labeled PR automatically updates
-  its Coolify preview app pinned to the exact PR head SHA while preserving that
-  preview's isolated per-PR secrets and runtime configuration (including any
-  PR-specific runtime `LIVEKIT_*` settings).
-- **Retire:** Removing the `preview` label or closing/merging the PR deletes the
-  preview app, containers, network, and volumes automatically. A daily scheduled
-  `prune` run cleans up any orphaned previews for closed PRs.
+- **Launch:** Opening or reopening any same-repository pull request from a
+  trusted maintainer (`OWNER`, `MEMBER`, or `COLLABORATOR`) automatically deploys
+  an isolated preview and comments its URL on the PR. You can also trigger or
+  redeploy any trusted PR manually via **Actions -> PR preview -> Run workflow**
+  (`action=deploy`, `pr_number=<N>`).
+- **Update:** Pushing new commits to the PR automatically updates its Coolify
+  preview app pinned to the exact PR head SHA while preserving that preview's
+  isolated per-PR secrets and runtime configuration (including any PR-specific
+  runtime `LIVEKIT_*` settings).
+- **Retire:** Closing or merging the PR automatically deletes the preview app,
+  containers, network, and volumes. A daily scheduled `prune` run cleans up any
+  orphaned previews for closed PRs.
 
 ### URLs, isolation, and security boundaries
 
@@ -130,11 +131,11 @@ environments for trusted pull requests into Coolify's separate `Partyroom` /
 
 ### One-time activation
 
-The `preview` label and the GitHub `previews` environment variables
-(`COOLIFY_URL`, `COOLIFY_PROJECT_UUID`, `COOLIFY_PREVIEWS_ENV_UUID`,
-`COOLIFY_SERVER_UUID`, `COOLIFY_DESTINATION_UUID`, `PREVIEW_BASE_DOMAIN`) are
-preconfigured. To activate automated GitHub Actions triggers after promoting this
-workflow to `main`:
+The GitHub `previews` environment variables (`COOLIFY_URL`,
+`COOLIFY_PROJECT_UUID`, `COOLIFY_PREVIEWS_ENV_UUID`, `COOLIFY_SERVER_UUID`,
+`COOLIFY_DESTINATION_UUID`, `PREVIEW_BASE_DOMAIN`) are preconfigured. To
+activate automated GitHub Actions triggers after promoting this workflow to
+`main`:
 
 1. Create a dedicated Coolify API token for previews and store it as the
    `COOLIFY_PREVIEW_API_TOKEN` secret in the GitHub `previews` environment.
