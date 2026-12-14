@@ -2,7 +2,7 @@ name: PR preview
 
 on:
   pull_request_target:
-    types: [labeled, unlabeled, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
     inputs:
       action:
@@ -37,8 +37,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy' && inputs.pr_number != '') ||
         (
           github.event_name == 'pull_request_target' &&
-          (github.event.action == 'labeled' || github.event.action == 'synchronize' || github.event.action == 'reopened') &&
-          contains(github.event.pull_request.labels.*.name, 'preview') &&
+          (github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened') &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.head.repo.fork == false &&
           (
@@ -101,7 +100,7 @@ jobs:
           - **Commit:** \`${DEPLOYED_SHA}\`
           - **Isolation:** Dedicated Convex backend, Better Auth secrets, storage volume, and workers (no public dashboard, no outbound email, no live payments).
 
-          Remove the \`preview\` label or close this PR to tear down the preview and delete its volumes.
+          Pushes to this PR update this preview automatically; closing or merging this PR tears it down and deletes its volumes.
           EOF
           )
           comment_id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
@@ -119,10 +118,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' && inputs.action == 'cleanup' && inputs.pr_number != '') ||
         (
           github.event_name == 'pull_request_target' &&
-          (
-            github.event.action == 'closed' ||
-            (github.event.action == 'unlabeled' && github.event.label.name == 'preview')
-          ) &&
+          github.event.action == 'closed' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.head.repo.fork == false
         )
@@ -171,7 +167,7 @@ jobs:
           ${marker}
           ### PR Preview Retired
 
-          The isolated preview deployment and its volumes for PR #${PR_NUMBER} have been deleted. Re-add the \`preview\` label to deploy a fresh preview.
+          The isolated preview deployment and its volumes for PR #${PR_NUMBER} have been deleted. Reopen this PR or run the \`PR preview\` workflow to deploy a fresh preview.
           EOF
           )
             gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" -f body="$body" >/dev/null
