@@ -1,9 +1,10 @@
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from app.model import ensure_model, model_is_complete
 
@@ -31,6 +32,15 @@ class ModelTest(unittest.IsolatedAsyncioTestCase):
 
             run_process.assert_not_awaited()
 
+    async def test_missing_launcher_reports_download_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_process = AsyncMock()
+            with patch("app.model.shutil.which", return_value=None):
+                with self.assertRaisesRegex(FileNotFoundError, "audio-separator"):
+                    await ensure_model(Path(directory), "model.onnx", run_process)
+
+            run_process.assert_not_awaited()
+
     async def test_replaces_partial_checkpoint_before_download(self):
         with tempfile.TemporaryDirectory() as directory:
             model_dir = Path(directory)
@@ -43,11 +53,15 @@ class ModelTest(unittest.IsolatedAsyncioTestCase):
                 return SimpleNamespace(stdout=b"downloaded", stderr=b"")
 
             run_process = AsyncMock(side_effect=download)
-            await ensure_model(model_dir, path.name, run_process)
+            launcher = "/usr/local/bin/audio-separator"
+            with patch("app.model.shutil.which", return_value=launcher) as which:
+                await ensure_model(model_dir, path.name, run_process)
+            which.assert_called_once_with("audio-separator")
 
             self.assertTrue(model_is_complete(path))
             run_process.assert_awaited_once_with(
-                "audio-separator",
+                sys.executable,
+                launcher,
                 "--model_filename",
                 "model.ckpt",
                 "--model_file_dir",

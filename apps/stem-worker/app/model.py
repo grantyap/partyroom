@@ -1,6 +1,7 @@
 import asyncio
 import fcntl
-import os
+import shutil
+import sys
 import zipfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -37,11 +38,18 @@ async def ensure_model(
             if model_is_complete(model_path):
                 return
 
+            # The CPU image's console script points to system Python, which
+            # cannot see dependencies installed in the worker's virtualenv.
+            launcher = shutil.which("audio-separator")
+            if launcher is None:
+                raise FileNotFoundError("audio-separator is missing from PATH")
+
             # audio-separator skips downloads based only on file existence, so a
             # partial checkpoint must be removed before asking it to download.
             model_path.unlink(missing_ok=True)
             result = await run_process(
-                "audio-separator",
+                sys.executable,
+                launcher,
                 "--model_filename",
                 model,
                 "--model_file_dir",
