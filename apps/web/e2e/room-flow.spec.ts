@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectLiveAudio, observeAudio } from "./support/live-audio";
 
 const workerControlUrl = `http://127.0.0.1:${process.env.E2E_WORKER_CONTROL_PORT ?? 4199}`;
 
@@ -662,6 +663,14 @@ test.describe("Live vocals", () => {
       await guest.keyboard.press("Escape");
       const audible = () => page.evaluate(() => Reflect.get(window, "testOutput"));
       await expect.poll(audible, { intervals: [50] }).toBe(true);
+      await page.getByRole("button", { name: "Vocals", exact: true }).click();
+      const volume = page.getByRole("slider", { name: /· volume/ });
+      await volume.press("Home");
+      await expect.poll(audible).toBe(false);
+      expect(await micState()).toBe("live");
+      await volume.press("End");
+      await expect.poll(audible, { intervals: [50] }).toBe(true);
+      await page.keyboard.press("Escape");
       await mute.click();
       await expect.poll(micState).toBe("ended");
       await expect(singer).toHaveCount(0);
@@ -680,6 +689,36 @@ test.describe("Live vocals", () => {
       await expect(guest.getByText(/^(On mic|Singing) · Test Host vocals/)).toBeVisible();
     } finally {
       await guest.close();
+    }
+  });
+
+  test("delivers simultaneous singers over UDP and TCP to each other and a listener", async ({
+    page,
+    browser,
+  }) => {
+    await observeAudio(page);
+    const url = await signUpAndCreateRoom(page, "duet");
+    const guest = await browser.newPage();
+    const listener = await browser.newPage();
+    try {
+      await observeAudio(guest, true);
+      await observeAudio(listener);
+      await Promise.all([guest.goto(url), listener.goto(url)]);
+      await Promise.all(
+        [page, guest].map((singer) =>
+          singer.getByRole("button", { name: "Unmute", exact: true }).click(),
+        ),
+      );
+      await Promise.all([
+        expectLiveAudio(page, "udp"),
+        expectLiveAudio(guest, "tcp"),
+        expectLiveAudio(listener, "udp", 2),
+      ]);
+      await listener.getByRole("button", { name: "Vocals", exact: true }).click();
+      await expect(listener.getByRole("slider", { name: /· volume/ })).toHaveCount(2);
+      await expect(listener.getByRole("button", { name: "Unmute", exact: true })).toBeVisible();
+    } finally {
+      await Promise.all([guest.close(), listener.close()]);
     }
   });
 });
