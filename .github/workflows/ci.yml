@@ -478,6 +478,13 @@ jobs:
             bun run --cwd apps/web playwright install-deps chromium
           fi
       - run: bun run --cwd apps/web test:e2e -- --shard=${{ matrix.shard }}/3
+      - name: Test live vocals against loopback LiveKit
+        if: matrix.shard == 1
+        run: |
+          compose=(docker compose --env-file .env.example -p vocals-test -f docker-compose.yaml -f docker-compose.dev.yaml)
+          trap '"${compose[@]}" down' EXIT
+          "${compose[@]}" up -d --wait livekit
+          E2E_LIVEKIT=1 bun run test:e2e -g "Live vocals"
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
