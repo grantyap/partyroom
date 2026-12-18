@@ -246,6 +246,69 @@ Client-side transposition uses AudioWorklet, which requires a secure browser con
 Use `localhost` on the development machine, or trusted HTTPS when testing from other
 devices. Plain HTTP on a LAN IP address cannot transpose; native playback still works.
 
+### Live vocals
+
+The development stack starts LiveKit on loopback in every accelerator mode.
+Use a current Docker Compose with [`!override` support](https://docs.docker.com/reference/compose-file/merge/).
+If upgrading, stop any standalone LiveKit container and rerun `bun run dev:setup`
+with the current mode. Leaving the three LiveKit values empty in
+`packages/backend/.env.local` selects the built-in development server.
+Other devices need HTTPS and their own reachable `wss://` endpoint. Set all
+three local overrides together when using a different server. Keep the
+development server and its public test credentials off the LAN.
+
+Everyone joins muted. **Unmute** publishes the processed voice and **Mute**
+releases the input. **Vocals** controls outgoing gain, delay and reverb, plus
+local volume for each singer. Use headphones to prevent feedback. **Room settings
+→ Use microphone** switches between open and host-only mics and reconnects
+everyone muted. Live vocals can arrive late relative to the local backing track.
+There is no automated network delay compensation.
+
+With the development server running, use
+`E2E_LIVEKIT=1 bun run test:e2e -g "Live vocals"` to test simulated microphones
+in Chromium with an isolated Convex backend. The tests check decoded output,
+listener volume, mute and host-only permissions. A duet test checks that both
+singers receive each other and a third listener receives both streams, using
+WebRTC statistics to verify UDP 7882 and TCP 7881 on loopback. To run only
+LiveKit for these tests on a machine without a running development stack, use
+the following commands from the repository root.
+
+```bash
+docker compose --env-file .env.example -p vocals-test -f docker-compose.yaml -f docker-compose.dev.yaml up -d --wait livekit
+E2E_LIVEKIT=1 bun run test:e2e -g "Live vocals"
+docker compose --env-file .env.example -p vocals-test -f docker-compose.yaml -f docker-compose.dev.yaml down
+```
+
+#### Production and Coolify
+
+Live vocals are opt-in. To run the bundled server, enable the `livekit` profile
+with `--profile livekit` before `build` and `up` in Coolify's existing Compose
+commands. Preserve the project name and accelerator overlay. Route a signaling
+hostname to the `livekit` service on internal HTTP port 7880 with WebSocket
+support. Configure the following runtime values in Coolify.
+
+| Setting | Value |
+| --- | --- |
+| `LIVEKIT_URL` | Browser-facing signaling URL, for example `wss://rtc.example.com` |
+| `LIVEKIT_API_KEY` | Unique key generated with `openssl rand -hex 16` |
+| `LIVEKIT_API_SECRET` | Separate secret generated with `openssl rand -hex 32` |
+| `LIVEKIT_NODE_IP` | Public IPv4 address browsers use for media |
+| `LIVEKIT_MEDIA_BIND_IP` | Docker host address receiving media, for example the LAN or WireGuard IP. Defaults to loopback |
+| `LIVEKIT_SIGNAL_BIND_IP` | Private host address for a signaling proxy outside the Compose network. Defaults to loopback |
+
+If a tunnel connector runs in a separate Docker network, verify its host gateway
+address and bind signaling to that private address. Check from the connector
+that the LiveKit root responds over HTTP on 7880. Publish only HTTPS and
+WebSockets on the public signaling hostname. Keep port 7880 private.
+
+Forward UDP 7882 and TCP 7881 to the same ports on the bind address. See
+[LiveKit's firewall guide](https://docs.livekit.io/transport/self-hosting/ports-firewall/).
+The deployment job installs the URL and credentials in Convex. Keep the secret
+out of the web build. To use an external LiveKit deployment, omit the profile
+and set only the URL and credentials. To disable live vocals, remove the profile,
+clear all three connection settings and redeploy. Stop any old LiveKit instance
+after clients have disconnected.
+
 ### Local Stripe and Resend webhooks
 
 Install `cloudflared` once (`brew install cloudflared` on macOS). Set

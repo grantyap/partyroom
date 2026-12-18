@@ -8,6 +8,7 @@ export const roomMemberPermissionsSchema = v.object({
   reorderQueue: v.boolean(),
   removeFromQueue: v.boolean(),
   sendChat: v.boolean(),
+  useMicrophone: v.optional(v.boolean()),
 });
 
 type RoomMemberPermissions = Infer<typeof roomMemberPermissionsSchema>;
@@ -18,4 +19,5 @@ export const defaultRoomMemberPermissions = {
   reorderQueue: false,
   removeFromQueue: false,
   sendChat: true,
+  useMicrophone: true,
 } satisfies RoomMemberPermissions;

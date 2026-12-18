@@ -24,6 +24,7 @@ import type * as crons from "../crons.js";
 import type * as email from "../email.js";
 import type * as healthCheck from "../healthCheck.js";
 import type * as http from "../http.js";
+import type * as liveAudio from "../liveAudio.js";
 import type * as media_actions from "../media/actions.js";
 import type * as media_activityInputs_core from "../media/activityInputs/core.js";
 import type * as media_activityInputs_enrichment from "../media/activityInputs/enrichment.js";
@@ -75,6 +76,7 @@ declare const fullApi: ApiFromModules<{
   email: typeof email;
   healthCheck: typeof healthCheck;
   http: typeof http;
+  liveAudio: typeof liveAudio;
   "media/actions": typeof media_actions;
   "media/activityInputs/core": typeof media_activityInputs_core;
   "media/activityInputs/enrichment": typeof media_activityInputs_enrichment;

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectLiveAudio, observeAudio } from "./support/live-audio";
 
 const workerControlUrl = `http://127.0.0.1:${process.env.E2E_WORKER_CONTROL_PORT ?? 4199}`;
 
@@ -591,6 +592,133 @@ test.describe("Room flow", () => {
     // The fake worker derives these titles from the actual URLs it receives.
     for (const title of ["YouTube partyroom-a", "YouTube partyroom-b", "Direct Link"]) {
       await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
+    }
+  });
+});
+
+if (process.env.E2E_LIVEKIT === "1") {
+  test.use({
+    launchOptions: {
+      args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+    },
+  });
+}
+
+test.describe("Live vocals", () => {
+  test.skip(process.env.E2E_LIVEKIT !== "1", "Requires the local LiveKit dev server");
+  test("streams the mic, releases capture on mute, and enforces host-only access", async ({
+    page,
+    browser,
+  }) => {
+    await page.addInitScript(() => {
+      // Tap the listener's output to verify decoded sound, even in a headless browser.
+      AudioNode.prototype.connect = new Proxy(AudioNode.prototype.connect, {
+        apply(connect, node, args) {
+          if (args[0] instanceof AudioDestinationNode) {
+            const analyser = node.context.createAnalyser();
+            Reflect.apply(connect, node, [analyser]);
+            const data = new Float32Array(analyser.fftSize);
+            Object.defineProperty(window, "testOutput", {
+              configurable: true,
+              get() {
+                analyser.getFloatTimeDomainData(data);
+                return data.some((sample) => Math.abs(sample) > 0.001);
+              },
+            });
+          }
+          return Reflect.apply(connect, node, args);
+        },
+      });
+    });
+    const url = await signUpAndCreateRoom(page, "vocals");
+    const guest = await browser.newPage();
+    try {
+      await guest.addInitScript(() => {
+        const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (constraints) => {
+          const stream = await capture(constraints);
+          const [track] = stream.getAudioTracks();
+          Object.defineProperty(window, "testMic", {
+            configurable: true,
+            get: () => track.readyState,
+          });
+          return stream;
+        };
+      });
+      await guest.goto(url);
+      const unmute = guest.getByRole("button", { name: "Unmute", exact: true });
+      await expect(unmute).toBeVisible();
+      await expect(page.getByRole("button", { name: "Unmute", exact: true })).toBeVisible();
+      const micState = () => guest.evaluate(() => Reflect.get(window, "testMic"));
+      expect(await micState()).toBeUndefined();
+      await unmute.click();
+      const mute = guest.getByRole("button", { name: "Mute", exact: true });
+      await expect(mute).toBeVisible();
+      expect(await micState()).toBe("live");
+      const singer = page.getByText(/^(On mic|Singing) ·/);
+      await expect(singer).toBeVisible();
+      await guest.getByRole("button", { name: "Vocals", exact: true }).click();
+      await guest.getByRole("checkbox", { name: "Reverb" }).check();
+      await guest.getByRole("checkbox", { name: "Delay" }).check();
+      await guest.keyboard.press("Escape");
+      const audible = () => page.evaluate(() => Reflect.get(window, "testOutput"));
+      await expect.poll(audible, { intervals: [50] }).toBe(true);
+      await page.getByRole("button", { name: "Vocals", exact: true }).click();
+      const volume = page.getByRole("slider", { name: /· volume/ });
+      await volume.press("Home");
+      await expect.poll(audible).toBe(false);
+      expect(await micState()).toBe("live");
+      await volume.press("End");
+      await expect.poll(audible, { intervals: [50] }).toBe(true);
+      await page.keyboard.press("Escape");
+      await mute.click();
+      await expect.poll(micState).toBe("ended");
+      await expect(singer).toHaveCount(0);
+      await expect.poll(audible).toBe(false);
+      await unmute.click();
+      await expect(singer).toBeVisible();
+      await expect.poll(audible, { intervals: [50] }).toBe(true);
+      await page.getByRole("button", { name: "Room settings" }).click();
+      await page.getByRole("switch", { name: "Use microphone" }).click();
+      await page.getByRole("button", { name: "Done" }).click();
+      await expect(guest.getByText("Host mic only")).toBeVisible();
+      await expect.poll(micState).toBe("ended");
+      await expect(unmute).toHaveCount(0);
+      await expect(singer).toHaveCount(0);
+      await page.getByRole("button", { name: "Unmute", exact: true }).click();
+      await expect(guest.getByText(/^(On mic|Singing) · Test Host vocals/)).toBeVisible();
+    } finally {
+      await guest.close();
+    }
+  });
+
+  test("delivers simultaneous singers over UDP and TCP to each other and a listener", async ({
+    page,
+    browser,
+  }) => {
+    await observeAudio(page);
+    const url = await signUpAndCreateRoom(page, "duet");
+    const guest = await browser.newPage();
+    const listener = await browser.newPage();
+    try {
+      await observeAudio(guest, true);
+      await observeAudio(listener);
+      await Promise.all([guest.goto(url), listener.goto(url)]);
+      await Promise.all(
+        [page, guest].map((singer) =>
+          singer.getByRole("button", { name: "Unmute", exact: true }).click(),
+        ),
+      );
+      await Promise.all([
+        expectLiveAudio(page, "udp"),
+        expectLiveAudio(guest, "tcp"),
+        expectLiveAudio(listener, "udp", 2),
+      ]);
+      await listener.getByRole("button", { name: "Vocals", exact: true }).click();
+      await expect(listener.getByRole("slider", { name: /· volume/ })).toHaveCount(2);
+      await expect(listener.getByRole("button", { name: "Unmute", exact: true })).toBeVisible();
+    } finally {
+      await Promise.all([guest.close(), listener.close()]);
     }
   });
 });

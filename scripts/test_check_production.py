@@ -20,6 +20,14 @@ class ProductionSmokeTest(unittest.TestCase):
         old = [container(s, project="old", status="exited") for s in SERVICES + JOBS]
         check_containers(self.containers + old, "testresource")
 
+    def test_optional_livekit_service(self):
+        with self.assertRaisesRegex(ValueError, "Expected one running livekit"):
+            check_containers(self.containers, "testresource", livekit=True)
+        check_containers(self.containers + [container("livekit")], "testresource", livekit=True)
+        with self.assertRaisesRegex(ValueError, "Not healthy"):
+            check_containers(self.containers + [container("livekit", health="unhealthy")],
+                             "testresource", livekit=True)
+
     def test_duplicate_backend_from_another_project_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Expected one running backend; found 2"):
             check_containers(self.containers + [container("backend", project="orphan")], "testresource")

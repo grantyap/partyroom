@@ -44,6 +44,7 @@
     "convex": "catalog:",
     "dotenv": "catalog:",
     "fractional-indexing": "^4.0.0",
+    "livekit-server-sdk": "^2.20.2",
     "random-word-slugs": "^0.1.7",
     "stripe": "^22.2.1",
     "yaml": "^2.9.0",

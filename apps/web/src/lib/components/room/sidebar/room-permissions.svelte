@@ -3,9 +3,11 @@
 
 	let {
 		permissions,
+		hasLiveAudio = false,
 		onChange,
 	}: {
 		permissions: RoomMemberPermissions;
+		hasLiveAudio?: boolean;
 		onChange: (permission: RoomMemberPermission, enabled: boolean) => void | Promise<void>;
 	} = $props();
 
@@ -47,6 +49,11 @@
 			description: "Take a song out of the queue.",
 		},
 		{
+			key: "useMicrophone",
+			label: "Use microphone",
+			description: "Let visitors sing live. Changing this reconnects everyone muted.",
+		},
+		{
 			key: "sendChat",
 			label: "Chat",
 			description: "Share messages with the room.",
@@ -60,7 +67,7 @@
 
 <section aria-label="Visitor permissions" aria-busy={saving}>
 	<div class="divide-y">
-		{#each permissionOptions as permission (permission.key)}
+		{#each permissionOptions.filter(p => p.key !== "useMicrophone" || hasLiveAudio) as permission (permission.key)}
 			<div class="flex items-center justify-between gap-4 py-3.5">
 				<div>
 					<p class="text-sm font-medium">{permission.label}</p>

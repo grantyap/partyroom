@@ -9,15 +9,16 @@ SERVICES = ("web", "backend", "dashboard", "media-worker", "stem-worker", "lyric
 JOBS = ("backend-deploy", "queue-release")
 
 
-def check_containers(containers, resource):
+def check_containers(containers, resource, *, livekit=False):
+    services = SERVICES + (("livekit",) if livekit else ())
     # Compose project IDs change per deploy. Search across projects, including orphans.
     owned = [c for c in containers if any(
         c["Name"].lstrip("/").startswith(f"{service}-{resource}-")
-        for service in SERVICES + JOBS
+        for service in services + JOBS
     )]
     running = [c for c in owned if c["State"]["Status"] == "running"]
     projects = set()
-    for service in SERVICES:
+    for service in services:
         instances = [c for c in running if c["Config"]["Labels"].get("com.docker.compose.service") == service]
         if len(instances) != 1:
             names = ", ".join(c["Name"] for c in instances) or "none"
@@ -43,6 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("resource", help="Coolify application UUID, not a Compose project ID")
     parser.add_argument("--origin", required=True, help="Public web origin, e.g. https://partyroom.lol")
+    parser.add_argument("--livekit", action="store_true", help="Require a healthy LiveKit service")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9]+", args.resource):
         parser.error("Invalid Coolify application UUID")
@@ -53,7 +55,7 @@ def main():
         raise ValueError("No production containers found")
     # Inspect output includes secrets; keep it in memory and print only readiness results.
     containers = json.loads(subprocess.check_output(["docker", "inspect", *ids], text=True, timeout=15))
-    check_containers(containers, args.resource)
+    check_containers(containers, args.resource, livekit=args.livekit)
     print("PASS: one healthy stack; deployment jobs exited 0")
     origin = args.origin.rstrip("/")
     for path in ("/login", "/api/auth/get-session"):
